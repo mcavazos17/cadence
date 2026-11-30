@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <application>
+    <provider android:name="com.cadence.offline.CadenceOfflineProvider"
+      android:authorities="${applicationId}.offline"
+      android:exported="false" android:grantUriPermissions="false" />
+  </application>
+</manifest>

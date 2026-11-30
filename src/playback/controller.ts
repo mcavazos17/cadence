@@ -1,0 +1,325 @@
+import type {
+  MediaQueueItem,
+  PlaybackController,
+  PlaybackSnapshot,
+  QueueItem,
+  PlaybackControls,
+  RepeatMode,
+  SleepTimerRequest,
+} from '../contracts/playback';
+import { controlsFromNative, DEFAULT_CONTROLS, equalControls, validRate, validSkip, validSleep } from './controls';
+import { MAX_POSITION_SECONDS } from '../listening/position';
+
+export interface NativePlaybackStatus {
+  index: number;
+  positionSeconds: number;
+  durationSeconds: number;
+  playing: boolean;
+  buffering: boolean;
+  loaded: boolean;
+  controls?: PlaybackControls;
+  error?: { httpStatus?: number };
+}
+
+/** Implementations own exactly one player; credentials never enter observer state. */
+export interface NativePlaybackDriver {
+  /** True only when the driver obtains current authorization natively for every network open. */
+  readonly renewsSourceAuthorization?: boolean;
+  initialize(): Promise<void>;
+  setQueue(items: readonly MediaQueueItem[], index: number, startSeconds?: number): void | Promise<void>;
+  subscribe(listener: (status: NativePlaybackStatus) => void): () => void;
+  play(): void;
+  pause(): void;
+  seek(seconds: number): Promise<void>;
+  skipTo(index: number): void;
+  next(): void;
+  previous(): void;
+  setRate(rate: number): void | Promise<void>;
+  setSkipIntervals(backward: number, forward: number): void | Promise<void>;
+  skip(forward: boolean): void;
+  setRepeat(mode: RepeatMode): void | Promise<void>;
+  setShuffle(enabled: boolean): void | Promise<void>;
+  setSleepTimer(timer: SleepTimerRequest): void;
+  stop(): void;
+}
+
+export const MAX_PROOF_QUEUE_ITEMS = 100;
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const musicStreamPath = new RegExp(`^/api/mobile/v1/tracks/${UUID}/stream$`);
+const podcastStreamPath = new RegExp(`^/api/mobile/v1/podcasts/episodes/${UUID}/stream$`);
+const assetId = new RegExp(`^${UUID}$`);
+const EMPTY: PlaybackSnapshot = Object.freeze({
+  queue: Object.freeze([]), index: 0, status: 'idle', positionSeconds: 0, durationSeconds: 0,
+  controls: DEFAULT_CONTROLS,
+});
+const messages: Record<string, string> = {
+  invalid_source: 'This item does not have a supported, secure playback source.',
+  queue_limit: 'Queues can contain up to 100 tracks.',
+  reauth_required: 'This playback session expired. Reconnect before listening again.',
+  access_denied: 'This device no longer has permission to play this item.',
+  redirect_rejected: 'The server redirected the audio request. Check its direct HTTPS address.',
+  native_error: 'Audio could not be played. Check the connection and try the item again.',
+  platform_unverified: 'Authenticated playback on this platform awaits native security verification.',
+  invalid_control: 'Choose a supported playback setting.',
+  controls_unavailable: 'Update this app build to use these playback controls.',
+  preferences_storage: 'Playback settings could not be read or saved. Try again.',
+};
+
+export class PlaybackCommandError extends Error {
+  constructor(readonly code: string) {
+    super(messages[code] ?? messages.native_error);
+    this.name = 'PlaybackCommandError';
+  }
+}
+
+function displayItem(item: MediaQueueItem): QueueItem {
+  // Explicit allowlist: spreading the command would expose bearer headers to the UI.
+  const url = item.mediaKind === 'music' && item.source.kind !== 'offline' ? new URL(item.source.uri) : undefined;
+  const catalogSource = url && musicStreamPath.test(url.pathname)
+    ? { trackId: url.pathname.split('/').at(-2)!, assetId: url.searchParams.get('asset') ?? undefined } : undefined;
+  return Object.freeze({ id: item.id, title: item.title, artist: item.artist,
+    ...(catalogSource ? { catalogSource: Object.freeze(catalogSource) } : {}),
+    ...(catalogSource && item.artworkAlbumId ? { artworkAlbumId: item.artworkAlbumId } : {}),
+    albumTitle: item.albumTitle, durationSeconds: item.durationSeconds, durationKind: item.durationKind,
+    artworkUri: item.artworkUri, artworkTrackId: item.artworkTrackId,
+    artworkRef: item.artworkRef && Object.freeze({ kind: item.artworkRef.kind, id: item.artworkRef.id }), mediaKind: item.mediaKind });
+}
+
+function finiteTime(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(value, MAX_POSITION_SECONDS)) : 0;
+}
+
+function copyAndValidate(items: readonly MediaQueueItem[], now: number): MediaQueueItem[] {
+  if (items.length > MAX_PROOF_QUEUE_ITEMS) throw new PlaybackCommandError('queue_limit');
+  let origin: string | undefined;
+  return items.map(item => {
+    try {
+      const url = new URL(item.source.uri);
+      if (item.artworkAlbumId && !assetId.test(item.artworkAlbumId)) throw new PlaybackCommandError('invalid_source');
+      if (item.artworkRef && (!['tracks', 'albums', 'podcast-feeds', 'podcast-episodes'].includes(item.artworkRef.kind) ||
+        !assetId.test(item.artworkRef.id))) throw new PlaybackCommandError('invalid_source');
+      if (!item.id || !item.title || !['music', 'podcast', 'audiobook'].includes(item.mediaKind) ||
+        item.durationKind !== undefined && !['exact', 'estimate'].includes(item.durationKind)) {
+        throw new PlaybackCommandError('invalid_source');
+      }
+      if (item.source.kind === 'offline') {
+        if (url.protocol !== 'content:' || !/^[a-zA-Z0-9_.]+\.offline$/.test(url.hostname) ||
+          !/^\/media\/[0-9a-f]{64}$/.test(url.pathname) || url.username || url.password || url.search || url.hash ||
+          Object.keys(item.source.headers).length !== 0 || item.artworkUri) {
+          throw new PlaybackCommandError('invalid_source');
+        }
+        // Native code additionally requires the exact current application ID and account scope.
+        return { ...displayItem(item), source: { kind: 'offline', uri: url.toString(), headers: {} } };
+      }
+      if (item.source.kind && item.source.kind !== 'remote') throw new PlaybackCommandError('invalid_source');
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
+          (origin && origin !== url.origin) ||
+          (!musicStreamPath.test(url.pathname) && !(item.mediaKind === 'podcast' && podcastStreamPath.test(url.pathname)))) {
+        throw new PlaybackCommandError('invalid_source');
+      }
+      const query = [...url.searchParams.entries()];
+      if ((podcastStreamPath.test(url.pathname) && query.length > 0) || query.length > 1 || query.some(([key, value]) => key !== 'asset' || !assetId.test(value))) {
+        throw new PlaybackCommandError('invalid_source');
+      }
+      origin = url.origin;
+      const entries = Object.entries(item.source.headers);
+      if (entries.filter(([key]) => key.toLowerCase() === 'authorization').length !== 1 ||
+          !entries.some(([key, value]) => key.toLowerCase() === 'authorization' && /^Bearer \S+$/.test(value)) ||
+          entries.some(([key, value]) => !['authorization', 'accept'].includes(key.toLowerCase()) || /[\r\n]/.test(value))) {
+        throw new PlaybackCommandError('invalid_source');
+      }
+      if (item.artworkUri) {
+        const art = new URL(item.artworkUri);
+        if (art.protocol !== 'file:' || art.hostname || art.search || art.hash) {
+          throw new PlaybackCommandError('invalid_source');
+        }
+      }
+      if (!item.source.expiresAt || !Number.isFinite(Date.parse(item.source.expiresAt))) {
+        throw new PlaybackCommandError('invalid_source');
+      }
+      if (Date.parse(item.source.expiresAt) <= now) throw new PlaybackCommandError('reauth_required');
+      return { ...displayItem(podcastStreamPath.test(url.pathname) ? { ...item, durationKind: 'estimate' } : item), source: { ...item.source, headers: { ...item.source.headers } } };
+    } catch (error) {
+      if (error instanceof PlaybackCommandError) throw error;
+      throw new PlaybackCommandError('invalid_source');
+    }
+  });
+}
+
+/** Pure coordinator with injected native driver for meaningful lifecycle/security tests. */
+export function createPlaybackController(
+  driver: NativePlaybackDriver,
+  now: () => number = Date.now,
+): PlaybackController {
+  let snapshot = EMPTY;
+  let privateQueue: MediaQueueItem[] = [];
+  let initialized: Promise<void> | undefined;
+  let revision = 0;
+  let commandTail = Promise.resolve();
+  let terminal = false;
+  const listeners = new Set<() => void>();
+
+  const publish = (next: PlaybackSnapshot) => {
+    snapshot = Object.freeze(next);
+    for (const listener of listeners) listener();
+  };
+  const fail = (code: string) => {
+    terminal = true;
+    privateQueue = [];
+    // Release sources and OS controls on auth/native error. No automatic retry loop.
+    try { driver.stop(); } catch { /* Report only the original sanitized error. */ }
+    publish({ ...snapshot, status: 'error', error: { code, message: messages[code] ?? messages.native_error! } });
+  };
+  const ensureValid = (index = snapshot.index) => {
+    if (terminal) throw new PlaybackCommandError(snapshot.error?.code ?? 'native_error');
+    const source = privateQueue[index]?.source;
+    if (source && source.kind !== 'offline' && !driver.renewsSourceAuthorization && Date.parse(source.expiresAt!) <= now()) {
+      throw new PlaybackCommandError('reauth_required');
+    }
+  };
+  const execute = (action: () => Promise<void> | void) => {
+    const commandRevision = revision;
+    const result = commandTail.then(() => {
+      if (commandRevision !== revision) return;
+      return action();
+    }).catch(error => {
+      // A late native rejection after logout or replacement cannot poison the new state.
+      if (commandRevision !== revision) return;
+      const code = error instanceof PlaybackCommandError ? error.code : 'native_error';
+      if (code === 'invalid_control' || code === 'controls_unavailable' || code === 'preferences_storage') throw new PlaybackCommandError(code);
+      fail(code);
+      throw new PlaybackCommandError(code);
+    });
+    commandTail = result.catch(() => {});
+    return result;
+  };
+
+  driver.subscribe(status => {
+    if (terminal || privateQueue.length === 0) return;
+    const index = Number.isInteger(status.index) && status.index >= 0 && status.index < privateQueue.length
+      ? status.index : snapshot.index;
+    try { ensureValid(index); } catch { fail('reauth_required'); return; }
+    if (status.error) {
+      const code = status.error.httpStatus === 401 ? 'reauth_required'
+        : status.error.httpStatus === 403 ? 'access_denied'
+        : status.error.httpStatus && status.error.httpStatus >= 300 && status.error.httpStatus < 400
+          ? 'redirect_rejected' : 'native_error';
+      fail(code);
+      return;
+    }
+    const nextStatus = status.buffering ? 'buffering' : status.playing ? 'playing' : status.loaded ? 'paused' : 'loading';
+    const positionSeconds = finiteTime(status.positionSeconds);
+    const durationSeconds = finiteTime(status.durationSeconds > 0 ? status.durationSeconds
+      : privateQueue[index]?.durationKind === 'estimate' ? 0 : privateQueue[index]?.durationSeconds || 0);
+    const previous = snapshot.controls ?? DEFAULT_CONTROLS;
+    const incoming = controlsFromNative(status.controls);
+    const controls = incoming && !equalControls(incoming, previous) ? incoming : previous;
+    if (snapshot.index === index && snapshot.status === nextStatus && snapshot.positionSeconds === positionSeconds &&
+      snapshot.durationSeconds === durationSeconds && controls === snapshot.controls) return;
+    publish({ queue: snapshot.queue, index, status: nextStatus, positionSeconds, durationSeconds, controls });
+  });
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    setQueue(items, index = 0, startSeconds = 0, resumePreparedBook = false) {
+      const requestedRevision = ++revision;
+      return execute(async () => {
+        if (requestedRevision !== revision) return;
+        const copied = copyAndValidate(items, now());
+        if (!Number.isInteger(index) || index < 0 || (copied.length > 0 && index >= copied.length) ||
+          !Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > MAX_POSITION_SECONDS) {
+          throw new PlaybackCommandError('invalid_source');
+        }
+        // A restored single-file book may have just parsed a multi-megabyte MP4 sample table.
+        // Keep that native player only when the requested part and its authorization match.
+        const selected = copied[0];
+        const previous = privateQueue[0];
+        if (resumePreparedBook && !terminal && copied.length === 1 && privateQueue.length === 1 &&
+          selected?.mediaKind === 'audiobook' && previous?.mediaKind === 'audiobook' &&
+          previous.id === selected.id && previous.source.uri === selected.source.uri &&
+          selected.source.kind !== 'offline' && previous.source.expiresAt === selected.source.expiresAt &&
+          JSON.stringify(previous.source.headers) === JSON.stringify(selected.source.headers) &&
+          snapshot.status !== 'error') {
+          if (Math.abs(snapshot.positionSeconds - startSeconds) > 0.5) await driver.seek(startSeconds);
+          return;
+        }
+        terminal = true;
+        driver.stop();
+        privateQueue = [];
+        if (!copied.length) { terminal = false; publish(EMPTY); return; }
+        initialized ??= driver.initialize().catch(error => { initialized = undefined; throw error; });
+        await initialized;
+        // Logout/stop or a newer selection during asynchronous setup wins.
+        if (requestedRevision !== revision) return;
+        privateQueue = copied;
+        terminal = false;
+        publish({ queue: Object.freeze(copied.map(displayItem)), index, status: 'loading', positionSeconds: startSeconds,
+          durationSeconds: copied[index]!.durationKind === 'estimate' ? 0 : copied[index]!.durationSeconds ?? 0, controls: DEFAULT_CONTROLS });
+        await driver.setQueue(copied, index, startSeconds);
+      });
+    },
+    play: () => execute(() => { ensureValid(); if (privateQueue.length) driver.play(); }),
+    selectQueueItem: (index, expectedId) => execute(() => {
+      if (!Number.isInteger(index) || !privateQueue[index] || privateQueue[index]!.id !== expectedId) {
+        throw new PlaybackCommandError('invalid_control');
+      }
+      ensureValid(index);
+      if (index !== snapshot.index) driver.skipTo(index);
+      driver.play();
+    }),
+    pause: () => execute(() => { if (privateQueue.length) driver.pause(); }),
+    seek: seconds => execute(async () => {
+      ensureValid();
+      if (!Number.isFinite(seconds)) throw new PlaybackCommandError('invalid_source');
+      if (!privateQueue.length) return;
+      const target = Math.max(0, Math.min(seconds, snapshot.durationSeconds > 0 ? snapshot.durationSeconds : MAX_POSITION_SECONDS));
+      await driver.seek(target);
+    }),
+    next: () => execute(() => {
+      ensureValid();
+      if (!driver.renewsSourceAuthorization) privateQueue.forEach((_, index) => ensureValid(index));
+      if (privateQueue.length) driver.next();
+    }),
+    previous: () => execute(() => {
+      ensureValid();
+      if (!driver.renewsSourceAuthorization) privateQueue.forEach((_, index) => ensureValid(index));
+      if (privateQueue.length) driver.previous();
+    }),
+    setRate: value => execute(() => {
+      if (!validRate(value)) throw new PlaybackCommandError('invalid_control');
+      ensureValid(); if (privateQueue.length) return driver.setRate(value);
+    }),
+    setSkipIntervals: (backward, forward) => execute(() => {
+      if (!validSkip(backward) || !validSkip(forward)) throw new PlaybackCommandError('invalid_control');
+      ensureValid(); if (privateQueue.length) return driver.setSkipIntervals(backward, forward);
+    }),
+    skipBackward: () => execute(() => { ensureValid(); if (privateQueue.length) driver.skip(false); }),
+    skipForward: () => execute(() => { ensureValid(); if (privateQueue.length) driver.skip(true); }),
+    setRepeat: mode => execute(() => {
+      if (!['off', 'one', 'all'].includes(mode)) throw new PlaybackCommandError('invalid_control');
+      ensureValid(); if (privateQueue.length) return driver.setRepeat(mode);
+    }),
+    setShuffle: enabled => execute(() => {
+      if (typeof enabled !== 'boolean') throw new PlaybackCommandError('invalid_control');
+      ensureValid(); if (privateQueue.length) return driver.setShuffle(enabled);
+    }),
+    setSleepTimer: timer => execute(() => {
+      if (!validSleep(timer) || timer.mode === 'chapter' && timer.endSeconds !== undefined
+          && (timer.endSeconds <= snapshot.positionSeconds || snapshot.durationSeconds > 0 && timer.endSeconds > snapshot.durationSeconds)) {
+        throw new PlaybackCommandError('invalid_control');
+      }
+      ensureValid(); if (privateQueue.length) driver.setSleepTimer(timer);
+    }),
+    stop() {
+      // Invalidate pending setQueue before it can revive credentials after logout.
+      revision++;
+      terminal = true;
+      privateQueue = [];
+      try { driver.stop(); } catch { /* Credentials are cleared even if native cleanup fails. */ }
+      terminal = false;
+      publish(EMPTY);
+      return Promise.resolve();
+    },
+  };
+}

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Cadence · Fold6 navigation review</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #0c0e15;
+      --panel: #151824;
+      --line: #313542;
+      --paper: #f7f5ef;
+      --quiet: #b7bac6;
+      --highlight: #eff737;
+      --focus: #88efed;
+      font: 100%/1.55 "Inter", "Segoe UI", system-ui, sans-serif;
+      background: var(--ink);
+      color: var(--paper);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: var(--focus); text-underline-offset: .22em; }
+    a:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+    .wrap { width: min(92%, 90rem); margin-inline: auto; }
+    .skip { position: absolute; inset: .4rem auto auto .5rem; transform: translateY(-160%); padding: .5rem .8rem; background: var(--panel); z-index: 4; }
+    .skip:focus { transform: none; }
+    .masthead { display: flex; align-items: center; gap: .75rem; min-height: 4.5rem; border-bottom: 1px solid var(--line); }
+    .brand { display: inline-flex; align-items: center; gap: .65rem; color: var(--paper); font-size: 1.1rem; font-weight: 750; letter-spacing: -.025em; text-decoration: none; }
+    .brand img { width: 1.8rem; height: 1.8rem; border-radius: .45rem; }
+    .version { color: var(--quiet); margin-left: auto; font-size: .84rem; }
+    header { padding: clamp(2rem, 5vw, 4.6rem) 0 clamp(1.4rem, 3vw, 2.6rem); }
+    h1, h2, p { margin: 0; }
+    h1, h2 { font-weight: 660; line-height: 1.06; letter-spacing: -.045em; text-wrap: balance; }
+    h1 { max-width: 18ch; font-size: clamp(2.3rem, 5.6vw, 5.8rem); }
+    header p { max-width: 66ch; margin-top: 1.3rem; font-size: clamp(1rem, 1.4vw, 1.26rem); color: var(--quiet); }
+    strong { color: var(--paper); font-weight: 620; }
+    nav { background: var(--ink); border-block: 1px solid var(--line); }
+    nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: .1rem 1.4rem; padding: .4rem 0; margin: 0; }
+    nav a { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--paper); text-decoration: none; font-weight: 560; }
+    nav a:hover, .brand:hover { color: var(--highlight); }
+    section { padding-block: clamp(2rem, 4vw, 3.8rem); border-bottom: 1px solid var(--line); scroll-margin-top: 1.5rem; }
+    .caption { display: grid; grid-template-columns: 1fr auto; gap: .55rem 1.2rem; align-items: end; margin-bottom: 1.35rem; }
+    h2 { font-size: clamp(1.75rem, 3vw, 3rem); }
+    .caption p { grid-column: 1; max-width: 72ch; color: var(--quiet); }
+    .full { grid-column: 2; grid-row: 1/3; display: inline-flex; align-items: center; min-height: 2.75rem; font-size: .95rem; }
+    .board { display: block; line-height: 0; background: var(--panel); border-radius: .65rem; }
+    .board img { width: 100%; height: auto; border-radius: inherit; }
+    footer { padding-block: 2rem 3rem; color: var(--quiet); }
+    footer p { max-width: 76ch; }
+    @media (max-width: 44rem) {
+      .caption { display: block; }
+      .caption p { margin-top: .65rem; }
+      .full { margin-top: .3rem; }
+      nav ul { gap: 0 1.2rem; }
+    }
+    @media print {
+      :root, body { background: white; color: black; }
+      .masthead, nav, .full, footer { display: none; }
+      .wrap { width: 100%; }
+      section { break-inside: avoid; }
+      header p, .caption p, strong { color: black; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#boards">Skip to screen boards</a>
+  <div class="wrap">
+    <div class="masthead">
+      <a class="brand" href="#top"><img src="../../assets/launcher.png" alt="">Cadence</a>
+      <span class="version">Design review · v2</span>
+    </div>
+    <header>
+      <h1>Navigation on the Fold6</h1>
+      <p><strong>Music, Podcasts, and Audiobooks</strong> stay within reach on the cover screen and move to a side rail when unfolded. Search finds media. The menu brings together requests, downloads, and settings.</p>
+    </header>
+    <nav aria-label="Screen boards">
+      <ul>
+        <li><a href="#music">Music</a></li>
+        <li><a href="#podcasts">Podcasts</a></li>
+        <li><a href="#audiobooks">Audiobooks</a></li>
+        <li><a href="#library">Library &amp; requests</a></li>
+        <li><a href="#playback">Playback &amp; settings</a></li>
+      </ul>
+    </nav>
+    <main id="boards">
+      <section id="music" aria-labelledby="music-title">
+        <div class="caption">
+          <h2 id="music-title">Music</h2>
+          <p>Find an artist, browse their releases, and decide what to play or request.</p>
+          <a class="full" href="01-music.png" aria-label="Open Music board at full size">View full size</a>
+        </div>
+        <a class="board" href="01-music.png"><img src="01-music.png" alt="Music mockups showing the narrow cover-screen flow and the expanded Fold6 workspace."></a>
+      </section>
+      <section id="podcasts" aria-labelledby="podcasts-title">
+        <div class="caption">
+          <h2 id="podcasts-title">Podcasts</h2>
+          <p>Open a subscription, choose an episode, or add a show by RSS.</p>
+          <a class="full" href="02-podcasts.png" aria-label="Open Podcasts board at full size">View full size</a>
+        </div>
+        <a class="board" href="02-podcasts.png"><img loading="lazy" src="02-podcasts.png" alt="Podcasts mockups for browsing shows and episodes on the cover and unfolded screens."></a>
+      </section>
+      <section id="audiobooks" aria-labelledby="audiobooks-title">
+        <div class="caption">
+          <h2 id="audiobooks-title">Audiobooks</h2>
+          <p>Return to a chapter or review an edition before requesting a book.</p>
+          <a class="full" href="03-audiobooks.png" aria-label="Open Audiobooks board at full size">View full size</a>
+        </div>
+        <a class="board" href="03-audiobooks.png"><img loading="lazy" src="03-audiobooks.png" alt="Audiobook library, chapter and edition navigation on the Fold6."></a>
+      </section>
+      <section id="library" aria-labelledby="library-title">
+        <div class="caption">
+          <h2 id="library-title">Library &amp; requests</h2>
+          <p>See which saved songs are playable and follow a requested release through to your library.</p>
+          <a class="full" href="04-library-requests.png" aria-label="Open Library and requests board at full size">View full size</a>
+        </div>
+        <a class="board" href="04-library-requests.png"><img loading="lazy" src="04-library-requests.png" alt="Saved music and request status mockups with distinct playback and request actions."></a>
+      </section>
+      <section id="playback" aria-labelledby="playback-title">
+        <div class="caption">
+          <h2 id="playback-title">Playback &amp; settings</h2>
+          <p>Open the player from any section and find the controls for listening offline.</p>
+          <a class="full" href="05-playback-settings.png" aria-label="Open Playback and settings board at full size">View full size</a>
+        </div>
+        <a class="board" href="05-playback-settings.png"><img loading="lazy" src="05-playback-settings.png" alt="Expanded player and shared app controls, including settings and downloads."></a>
+      </section>
+    </main>
+    <footer>
+      <p><strong>Approved November 23, 2026</strong> · Music, Podcasts and Audiobooks share a player and adapt to both Fold6 layouts. The screens use illustrative covers, titles, and request states.</p>
+    </footer>
+  </div>
+</body>
+</html>

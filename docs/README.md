@@ -1,0 +1,123 @@
+# Cadence mobile: implementation handoff
+
+**November 23, Android build 31.** If Android evicts the album cover cache while the grid is open, Cadence recreates it for the same account and displays new artwork as the server supplies it. The Android fixture stayed on the same grid while the cache disappeared before an artwork retry and again between the image write and its final rename. The cover appeared without a refresh, and its detail screen showed the matching credit.
+
+The signed ARM64/x86_64 v31 APK has SHA-256 `824640f9c540fe5338b5430836f36ec6f0d5b710f3bba32b65a3686792949705`. The pinned v2/v3 signatures verified. The embedded Hermes bytecode matched Gradle and all 91 checked source files matched the Metro source map. TypeScript, 328 application tests, five audio patch tests and 20 Expo Doctor checks passed.
+
+**November 23, Android build 30.** The music player, mini-player and queue can use a track's exact album cover when its track artwork is missing or fails to display. The lookup uses the album ID from that track's catalog record. A restored queue can recover the album ID from the same protected detail response used for audio source information. The player reuses a protected cover already cached for the album tile when available.
+
+The signed ARM64/x86_64 v30 APK has SHA-256 `631170dce317f19c43b7569fbc89d4d4ad5fd7ffa1ec1774bdeacac514f10b51`. Its pinned v2/v3 signatures verified. The embedded bundle matched Gradle, and all 91 checked source files matched its Metro source map. TypeScript, 328 application tests, five audio patch tests and 20 Expo Doctor checks passed.
+
+**November 23, Android build 29.** On the artist page, a protected local portrait takes priority over a public lookup, tracks have compact numbered rows, and shuffle describes the queue it can play. Audio startup now prepares the progress journal and the selected native queue concurrently. It verifies queue setup, the starting position and the current account before saving the first checkpoint. If either operation fails, the app finishes both before admitting a retry. Hidden Home and music library views retain their position without reconciling on each player update.
+
+On the enrolled Android fixture, optimized JavaScript and the real Android mixer started the first part of a fresh seven-part book in **2.07 s** and a directly selected fourth part in **1.40 s**. A second part immediately before an unavailable file started in **1.43 s**. Each fresh trial made one stream request for the selected asset and zero per-part identity requests. The earlier development-mode first-part trace took 17.04 s, including a long interval between native preparation and the journal binding. These single-run measurements describe the local synthetic fixture; physical-device and WAN startup percentiles remain unmeasured.
+
+The signed ARM64/x86_64 v29 APK has SHA-256 `8a9e1c1a2d1a096ca3f50bf4b671d8d483be8dbc70fb6aa886585d63068e5160`. Its v2/v3 signatures verified against the pinned signer. Gradle's JavaScript bundle matched the APK, and all 91 checked source files matched the release source map. TypeScript, 327 application tests, five audio patch tests and 20 Expo Doctor checks passed.
+
+**November 23, Android build 28.** The teal Listening Desk artist page brings Play, Shuffle, the local track list, discography and About into the same view. The music player shows the next queued tracks and lets listeners select one. It displays the format, bit depth and sample rate when Cadence can identify the playing asset and the catalog provides those values. The audiobook player shows the author, available narrator credit, chapter controls, bookmarks and overall elapsed time when the full book duration is known. Embedded chapter markers seek within their original file.
+
+Opening a book on the updated server supplies the exact track and asset IDs for every available part. Play or Resume can open the selected stream without fetching identities for later chapters. An unavailable later part is shown in the chapter list and playback stops at that gap. A listener can select an available chapter beyond it. Older servers still require the earlier per-asset lookups. Starting spoken playback commits the first position and its native recovery information in one secure-storage write.
+
+The signed ARM64/x86_64 v28 APK has SHA-256 `6974748ae0c6dd81f23ede6f86fce2752a323c16595290d6367d895fdbab5c8f`. Its v2/v3 signatures verified against the pinned signer. The embedded JS matched Gradle's output and all 90 checked source files matched the Metro source map. TypeScript, 322 application tests, five audio patch tests and 20 Expo Doctor checks passed.
+
+**November 23, Android build 27.** In Liked Songs, the Open in Spotify action moves below the recording title and artist when Android text scaling reaches 135% or the viewport is narrower than 340 dp. This gives the link the width of the row. On build 26 at 200% text size, the link broke the word “Spotify” across lines. [Accessibility review](accessibility-review-nov23.md)
+
+The locally signed ARM64/x86_64 APK has SHA-256 `079934289709d85a5a2ec48657ec2af5b1b0ca70604f6658e648b5f8b29e61bc`. The embedded bundle matched the Gradle output and all 85 checked source files matched its Metro source map. TypeScript, 317 application tests, five audio-patch tests and 20 Expo Doctor checks passed. The signed v27 upgrade retained the paired emulator account. At 200% text the Spotify action fit on one line below the recording. Native playback reached PLAYING after restoring the original font scale.
+
+**November 23, Android build 26.** The full player and expanded mini-player show a higher-contrast seek rail. The player menu, artist and album links, discovery filters and Spotify links have 48 dp minimum touch targets. Downloads now checks progress once per second during a transfer, every five seconds for waiting work, and every 30 seconds when idle. Monitoring pauses when the screen is hidden or the app is backgrounded. [Accessibility review](accessibility-review-nov23.md)
+
+The local ARM64/x86_64 APK matched the pinned release signer. Its SHA-256 is `b4e9406dfaa067c3458eef83f923b436ccf5ea2344768570b747d777be12fed9`. The embedded JavaScript matched the Gradle output, and 85 Metro source-map inputs matched the checkout. TypeScript, 316 application tests, five audio-patch tests and 20 Expo Doctor checks passed.
+
+**November 23, Android build 25.** Keep the album grid open after importing music. As the server finds artwork for an album already on screen, its cover replaces the placeholder without reloading the library. Album detail also picks up the protected cover and the credit delivered with its bytes. Opening an artist while a portrait is pending lets the shared photo and attribution appear on that page. Checks pause in the background and back off while metadata is unavailable. [Artwork behavior](../src/metadata/README.md)
+
+On the paired Android fixture, an isolated scan of synthetic FLAC files let the worker find artwork independently. The open grid replaced the *Antidotes* placeholder without a manual refresh. Album detail displayed the Cover Art Archive credit. Artist detail credited Bill Ebbesen for the Foals photograph (CC BY-SA 3.0) and Drew de F Fawkes for the Gorillaz photograph (CC BY 2.0). After the signed v25 upgrade, the enrolled emulator still showed the existing A$AP Rocky portrait, *Can I Kick It?* cover and all four audiobook narrator credits.
+
+**November 22, Android build 20.** In **Discovery → From Spotify → Liked Songs**, unresolved recordings with an original Spotify track ID offer **Open in Spotify**. Tapping it opens that exact track with Android’s HTTPS handler. A matched song still plays its local recording in Cadence. An older server or a saved entry without a valid track URI shows its existing match status.
+
+The emulator showed the Cadence play action on a matched recording and Spotify links on missing and ambiguous ones. Tapping a missing song opened Chrome, the emulator’s registered handler. The signed v20 APK upgraded v19 and cold-launched with Metro stopped. TypeScript, 294 app tests and five audio-patch checks passed.
+
+**November 22, Android build 19.** **Home → Discovery → From Spotify → Liked Songs** opens the saved recordings from your Spotify Account data. The playlist list and its import totals load independently. If the totals time out, Retry totals refreshes just those counts. With no saved tracks, Liked Songs identifies the Account data file to import. Missing music shows whether automatic requests are limited to Liked Songs when the server reports that setting.
+
+The Android fixture showed the empty-library guidance, then listed a matched saved track after a synthetic Account data import. Android reported native playback of that track against the updated server. The model tests also cover a slow or failed summary and a user playlist named Liked Songs alongside the virtual collection.
+
+**November 22, Android build 18.** In **Home → Discovery → By mood**, choose Chill, Focus or Energize. A server advertising `mood-mixes` returns ranked, playable recordings with a reason for each pick. Tap Play to queue the mix, or select a song to start there. This week and From Spotify remain available on servers with `spotify-discovery`.
+
+On the enrolled Android fixture, the new server selected two generated recordings for Focus and a different one for Energize. Android reported active playback for both Focus tracks across a native Next action. The separately signed production APK upgraded build 17 and cold-launched on the emulator with Metro stopped. TypeScript, 291 application tests and five audio-patch checks passed.
+
+**November 22, Android build 17.** Find Music and audiobook discovery can recover from misspellings. Acquisition still uses the selected server edition. Podcasts opens on subscriptions and latest episodes, and offers the publisher’s RSS feed for The Joe Rogan Experience. Artist and album drill-downs use compact navigation. Artist photos retain their proportions, the player displays matched recording details, and audiobook About can supplement local tags with Open Library and Apple Books. On the emulator, “Kany Wset” surfaced Kanye West across a viewport change, and following the featured feed loaded its episodes. The signed APK upgraded build 16 and cold-launched with Metro stopped. [Private APK](https://drive.google.com/file/d/1QskupX6-wWPTwjd5Q3gqJERDt4AKUArg/view?usp=drivesdk)
+
+**November 22, Android build 16.** The preview sheet opens the matching Deezer widget directly. In an enrolled emulator fixture, “Heartless” played, stopped within one second of backgrounding and closing, and played again on return. Multi-select uses the artist’s public album list. Both single and batch review opened for *808s & Heartbreak* with the test provider. Release review paces searches, retries a throttled lookup and checks alternate queries for the selected artist and title. The signed build upgraded build 15 on the emulator without Metro. [Private APK](https://drive.google.com/file/d/1F_8_57hSYZ5KxbB5cjfKhFMHjDrOIuRW/view?usp=drivesdk)
+
+**November 22, Android build 15.** Find music searches artists, albums and songs together. Open an artist to browse releases or songs, open an album for its track list, and scroll for additional results. Song previews use Apple Music and Deezer. Each player stays in a sheet above the results during request refreshes. The Android emulator played the same Gorillaz recording through both providers. The signed APK upgraded build 14 and cold-launched with Metro stopped. [Private APK](https://drive.google.com/file/d/1iTkQ1o1TQtjsKRmpa3BTzGRu5BH_XliM/view?usp=drivesdk) · [Music request notes](../src/music-requests/README.md)
+
+Settings → Appearance offers seven themes plus Follow device. Cyberpunk 2077 changes typography, navigation, artwork frames and player controls. The signed Android package uses the approved apricot Pulse icon with a padded adaptive foreground and a monochrome launcher asset.
+
+Audiobooks → Find and request audiobooks searches editions available through the paired server. The listener confirms an edition, tracks its import under Requests and opens the indexed book for chapter playback. The server repository documents the provider, grant, storage and supported download formats in `tools/audiobook_provider/README.md`.
+
+**November 22, Android build 14.** In **Search → Requests**, tap **Preview** beside a pending release, then tap Play in Apple Music’s embedded player. Search results provide the same action. An album opens on an available song and **Choose another track** changes it within the sheet. If two releases match, Cadence shows their editions, years and track counts. Status text now distinguishes an import warning, a blocked import and a download with no eligible music files.
+
+The signed APK upgraded build 13 on the Android emulator and cold-launched in 4.7 seconds with Metro stopped. The enrolled fixture app opened the official Cracker Island guest player directly from a pending row and reached five seconds of preview playback. The same test exercised the two Feel Good Inc. editions and Stardust’s single. TypeScript, 258 application tests and five audio-patch checks passed. Physical Fold6 playback on build 14 still needs confirmation. [Private signed APK](https://drive.google.com/file/d/1melqsAFO37pCk1EvUodrxn99MxhCOaaq/view?usp=drivesdk).
+
+**November 21, Android build 13.** Open **Home → Weekly discovery** for the Monday mix or **From Spotify** to browse imported playlists and missing music. **Saved music → Playlists → Playlists from Spotify** opens the same import view. Playable entries use the matched original audio file. An unavailable or ambiguous entry keeps its place in the playlist. Outside-library releases open a review screen before an acquisition request can be submitted. The server advertises these views through its `spotify-discovery` capability.
+
+The signed APK upgraded build 12 and cold-launched on the emulator with Metro stopped. The enrolled synthetic fixture showed Liked Songs and an imported playlist with a repeated song around a missing song. Android reported active native playback of the matched recording. The final server fixture returned three Monday picks with reasons. Selecting Play queued all three and Android reported the first recording playing. TypeScript, 255 application tests and five audio-patch checks passed. [Private signed APK](https://drive.google.com/file/d/1N5S_kD1wqqP3a8URLrHnIPGNj-ZGPdXU/view?usp=drivesdk).
+
+**November 21, Android build 12.** Find Music adds paged artist discovery, artist discographies, multi-release review and Apple Music’s embedded guest player. The signed APK upgraded build 11 and cold-launched on the emulator with Metro stopped. The enrolled emulator fixture reached release 25 on scroll and opened a two-release review. [Private signed APK](https://drive.google.com/file/d/11X1jM7Tshutu3A5xFSyAFARn01vBbiol/view?usp=drivesdk).
+
+**November 21, Android build 11.** Search shows the credited artist, album and available song metadata. Find music can look up the containing album by song title, expand release and artist details, and open exact artist and release previews on Apple Music. The signed update installed over build 10 and cold-launched on the emulator with Metro stopped. [Private standalone APK](https://drive.google.com/file/d/10-Psk6JpkvIR2v_S3Qfd6ICXtCRiDP-r/view?usp=drivesdk).
+
+**November 20, Android build 10.** Search now offers library playback, provider discovery, and request status. Ready requests play exact indexed originals. The player links to artist and album pages, with sourced biographies and release information. Podcast discovery bundles publisher covers and supports thumbnails in public search. The [music request checks](../src/music-requests/README.md), [metadata behavior](../src/metadata/README.md), and [Android runtime review](browsing-runtime.md#android-build-10) describe the verified behavior and deployment prerequisites.
+
+**November 20, build 9.** [Private standalone APK](https://drive.google.com/file/d/112DxLzG_10YUPpGkqkqUKlOiyRBQLAWI/view?usp=drivesdk). Discover includes eight bundled shows, category filters and public Apple Podcasts search. My podcasts preloads subscribed and imported show metadata, with recent episodes from multiple feeds. Adding a feed is explicit. Public search and built-in browsing were exercised on the signed emulator package before pairing. Custom RSS, canonical show navigation and two-feed previews were exercised against the isolated server. Public Cadence still advertises music only. [Feed verification and source list](../src/podcasts/README.md).
+
+**November 20.** Android build 8 restores the Home, Search, Library and Settings navigation from Midnight Signal v1. Audiobooks and Podcasts are visible on the music-only deployment. The app explains the server update when these libraries are unavailable. The signed APK, emulator playback evidence, and remaining live rollout steps are recorded in [the listening review](browsing-runtime.md#november-20--listening-review-and-android-build-8).
+
+**November 19.** The signed standalone Android music APK streams the live catalog. The owner paired the Fold6 and confirmed audible playback. The full Midnight Signal v1 update is in emulator and server validation.
+Review version: `review-v1`, started 2026-11-17.
+
+Mobile was inspected clean at `7c28de6` (`main`), containing only README.md.
+Sibling `cadence-server` was clean at `05294cb` (`main`). Older vault notes describe
+separate bTunes/bServer checkouts; their branding and builds are historical inputs.
+
+- [Brief and proposed scope](brief.md)
+- [Current native build, runtime evidence and remaining gates](native-proof.md)
+- [November 17 implementation checks](implementation-validation.md)
+- [Current browsing, playback and offline acceptance](browsing-runtime.md)
+- [iOS preparation and Mac handoff](ios-handoff.md)
+- [Native UI implementation and visual/accessibility acceptance](ui-proof.md)
+- [Server capability matrix](../../cadence-server/docs/mobile-audit/server-capabilities.md)
+- [Infrastructure findings](infrastructure.md)
+- [Tower deployment readiness](../../cadence-server/docs/mobile-audit/deployment-readiness.md)
+- [Original architecture proposal](mobile-architecture.md) and [native acceptance plan](native-validation.md)
+- [Complete rendered visual gallery](../design/review-v1/GALLERY.md)
+- [Optional HTML prototype](../design/review-v1/index.html) (browser interaction QA incomplete)
+- [Actual agent roster](task-roster.md)
+- [Decisions and approval status](decisions.md)
+- [Implementation roadmap](roadmap.md)
+- [Audit/design validation evidence](validation.md)
+- [Exact design review artifact](design-review-record.md)
+
+Canonical cross-agent context: owner's Home Lab Obsidian vault,
+`Projects/Cadence mobile.md` → `Projects/Cadence mobile/Current State.md`.
+Resolve its local location from user/profile configuration. Keep technical
+contracts beside owning code and link them from the vault.
+
+The owner approved the exact [Midnight Signal v1 artifact](design-review-record.md).
+The media VM hosts Cadence in a container. Public HTTPS reaches the mobile API
+through Caddy. The private music mount contains 685 scanned audio files, represented
+by 683 tracks. The enrolled Fold6 streams from this catalog using the standalone APK.
+
+The full Android release adds imported and RSS podcasts, books, managed downloads,
+listening progress and playback controls. See the browsing acceptance record above
+for measured results and outstanding emulator checks. A cellular-only physical
+playback test and an iOS development build on macOS remain open.
+The [container runbook](../../cadence-server/deploy/docker/MEDIA_VM.md) covers
+exposure, storage, backups and rollback.
+
+Fresh installation must retain the exact lockfile, audio postinstall patch,
+explicit Android `buildFromSource` opt-out and source-selection Gradle guard.
+Follow the [repository setup](../README.md), then verify the APK markers. A source
+checksum or successful build alone cannot prove which native binary ran. The
+coordinator recorded the clean install, TypeScript, 29 mobile/layout/patch tests
+and Expo20/20 result in [implementation validation](implementation-validation.md),
+alongside the unresolved dependency advisory and physical proof limits.

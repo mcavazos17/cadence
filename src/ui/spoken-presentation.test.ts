@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bookProgress, entryEntity, feedAddress, listeningLabel, matchesSpokenFilter, plainDescription, progressKey, SpokenProgressReader } from './spoken-presentation';
+import { EMPTY_PROGRESS, type ProgressEntity, type ProgressPoint } from '../listening/types';
+import type { SpokenEntry } from '../session/spoken';
+const book = '00000000-0000-4000-8000-000000000001', first = '00000000-0000-4000-8000-000000000002', last = '00000000-0000-4000-8000-000000000003';
+const point: ProgressPoint = { revision: 3, epoch: 0, partId: last, positionMs: 30000, completed: false };
+const parts: SpokenEntry[] = [{ kind: 'part', id: first, title: 'Opening', durationSeconds: 120 }, { kind: 'part', id: last, title: 'Home', durationSeconds: 60 }];
+const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+test('book-wide progress uses exact ordered parts and never invents progress for missing metadata', () => {
+  const progress = bookProgress(parts, point);
+  assert.equal(progress.fraction, 150 / 180);
+  assert.equal(progress.label, 'Home · 30 sec in');
+  assert.equal(progress.part?.id, last);
+  assert.equal(bookProgress([{ ...parts[0]!, durationSeconds: undefined }, parts[1]!], point).fraction, undefined);
+  assert.equal(bookProgress(parts, { ...point, partId: book }).fraction, undefined);
+  assert.match(bookProgress(parts, { ...point, partId: book }).label!, /unavailable part/);
+  assert.equal(bookProgress(parts, { ...point, positionMs: 60012 }).fraction, 1);
+  assert.equal(bookProgress(parts, { ...point, completed: true }).label, 'Finished');
+});
+test('media identity and filters keep imported episodes, RSS and book progress separate', () => {
+  assert.deepEqual(entryEntity({ id: book, title: 'Book', kind: 'book' }, { kind: 'books' }), { kind: 'books', id: book });
+  assert.equal(entryEntity(parts[0]!, { kind: 'book', id: book }), undefined);
+  assert.deepEqual(entryEntity(parts[0]!, { kind: 'show', id: book }), { kind: 'episodes', id: first });
+  assert.deepEqual(entryEntity({ ...parts[0]!, kind: 'episode' }, { kind: 'episodes', id: book }), { kind: 'rss', id: first });
+  assert.equal(matchesSpokenFilter(undefined, 'started'), false);
+  assert.equal(matchesSpokenFilter(EMPTY_PROGRESS, 'started'), false);
+  assert.equal(matchesSpokenFilter({ ...point, positionMs: 0 }, 'started'), true, 'an intentional seek to a part start is still a saved place');
+  assert.equal(matchesSpokenFilter({ ...point, completed: true }, 'started'), false);
+  assert.equal(matchesSpokenFilter({ ...point, completed: true }, 'finished'), true);
+  assert.equal(listeningLabel({ ...point, positionMs: 2080000 }), 'Saved at 34 min', 'RSS progress is not clamped to its publisher estimate');
+});
+test('feed input rejects credential-bearing/non-HTTPS addresses; publisher descriptions render as text', () => {
+  assert.equal(feedAddress(' https://publisher.example/feed.xml '), 'https://publisher.example/feed.xml');
+  for (const url of ['http://publisher.example/feed', 'https://user:secret@publisher.example/feed', 'https://publisher.example:8443/feed', 'https://publisher.example/feed#x', 'not a feed']) assert.equal(feedAddress(url), undefined);
+  assert.equal(plainDescription('<p>Walk &amp; talk</p><script>steal()</script><p>Episode &#35;7<br />A &lt; B</p>'), 'Walk & talk\nEpisode #7\nA < B');
+  assert.equal(plainDescription('x'.repeat(20000)).length, 16000);
+});
+test('saved-place reader deduplicates and limits concurrent network reads to two', async () => {
+  const pending: (() => void)[] = [], calls: string[] = [];
+  const reader = new SpokenProgressReader(entity => { calls.push(entity.id); return new Promise(resolve => pending.push(() => resolve(point))); });
+  const entities: ProgressEntity[] = [book, first, last].map(id => ({ kind: 'books', id }));
+  reader.ensure([...entities, entities[0]!]); await flush();
+  assert.equal(calls.length, 2); assert.equal(reader.getSnapshot().pending, 3);
+  pending.shift()!(); await flush(); assert.equal(calls.length, 3);
+  pending.splice(0).forEach(resolve => resolve()); await flush();
+  assert.equal(Object.keys(reader.getSnapshot().points).length, 3); assert.equal(reader.getSnapshot().pending, 0);
+  reader.ensure(entities); await flush(); assert.equal(calls.length, 3);
+});
+test('saved-place reader discards stale results and queued work after a scope change', async () => {
+  let finish!: (point: ProgressPoint) => void; let count = 0;
+  const reader = new SpokenProgressReader(async () => { count++; return new Promise<ProgressPoint>(resolve => { finish = resolve; }); });
+  reader.ensure([{ kind: 'books', id: book }]); reader.clear(); await flush();
+  assert.equal(count, 0, 'cancel before the read microtask must not contact another account');
+  reader.ensure([{ kind: 'books', id: book }]); await flush(); reader.clear(); finish(point); await flush();
+  assert.deepEqual(reader.getSnapshot().points, {});
+  const broken = new SpokenProgressReader(async () => ({ ...point, positionMs: -1 }));
+  broken.ensure([{ kind: 'books', id: book }]); await flush();
+  assert.equal(broken.getSnapshot().failed, true); assert.equal(broken.getSnapshot().points[progressKey({ kind: 'books', id: book })], undefined);
+});

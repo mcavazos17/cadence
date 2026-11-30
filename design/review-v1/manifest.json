@@ -1,0 +1,364 @@
+{
+  "artifactId": "cadence-mobile-review-v1",
+  "date": "2026-11-17",
+  "status": "proposed; design approval pending",
+  "method": "authored SVG document -> sharp/libvips/librsvg -> PNG; no browser",
+  "rendererVersions": {
+    "aom": "3.15.1",
+    "archive": "3.8.9",
+    "cairo": "1.18.6",
+    "cgif": "0.5.4",
+    "exif": "0.6.26",
+    "expat": "2.8.5",
+    "ffi": "3.8.0",
+    "fontconfig": "2.18.3",
+    "freetype": "2.14.3",
+    "fribidi": "1.0.17",
+    "glib": "2.90.0",
+    "harfbuzz": "14.5.0",
+    "heif": "1.23.5",
+    "highway": "1.4.0",
+    "imagequant": "2.4.1",
+    "lcms": "2.19.1",
+    "mozjpeg": "0826579",
+    "pango": "1.58.2",
+    "pixman": "0.46.4",
+    "png": "1.6.58",
+    "proxy-libintl": "0.5",
+    "rsvg": "2.63.2",
+    "tiff": "4.7.2",
+    "uhdr": "2.0.2",
+    "vips": "8.18.7",
+    "webp": "1.6.0",
+    "xml2": "2.15.4",
+    "zlib-ng": "2.3.3",
+    "sharp": "0.35.5"
+  },
+  "fonts": [
+    "Segoe UI",
+    "Georgia"
+  ],
+  "scope": "imported podcasts + RSS; offline with storage controls; personal APK + iOS development build",
+  "files": [
+    {
+      "file": "rendered-mockups/signal-dark-core.png",
+      "bytes": 752892,
+      "sha256": "551658a171b7f9789dc11c9018d03cf2397a77736cdcb54924c1124bdc0ae9cc",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-core.svg",
+      "bytes": 857648,
+      "sha256": "7358b6ccd2e6d1802536e1c1d3bc05a3d915cdfd67025740f85971f7eb4bc076",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-details.png",
+      "bytes": 356916,
+      "sha256": "7a0946a4e0ad3ee07027d8ab54dfcbaa16e33e93acb4573ae8edf1684e5927aa",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-details.svg",
+      "bytes": 1042657,
+      "sha256": "a93ba6a3b229c29a5b42c247475aafd9c432a54d46099e6fd7e0dd569f529af9",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-extras.png",
+      "bytes": 269262,
+      "sha256": "14326b07fd881301c53864eab9e43384ee431630d600d15e74f9beb1a29a72ed",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-extras.svg",
+      "bytes": 927418,
+      "sha256": "87e99034a2733aa52bbf465a7081198b16d00fb38267fea60eddeabef046fe6e",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-fold.png",
+      "bytes": 502376,
+      "sha256": "eb2ffcfbca78d5ccd9f4d27f07dec2fec4f0db06bbbe6fd5957ac4213ab8d686",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1212,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-fold.svg",
+      "bytes": 720078,
+      "sha256": "fae85718ed909645745f2ed588df61eb832d36baf07bb0fb015ac38a63bf741e",
+      "kind": "static SVG document",
+      "dimensions": [
+        1212,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-manage.png",
+      "bytes": 285862,
+      "sha256": "96f4529ca3ce6493b29a97a26df83ae55fddf1ce15c91ddf9db2dddfd59ed41f",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-manage.svg",
+      "bytes": 730140,
+      "sha256": "ab16d7f00e535ede34bb94e91f8646f75788187801be2e042e69856b2b1d3db9",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-onboarding.png",
+      "bytes": 218205,
+      "sha256": "2216b212fb489a879a93e2de521f5f65902dfa846ab04473b3d7b2ec9d233a76",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-onboarding.svg",
+      "bytes": 313942,
+      "sha256": "4142f42f3957ec1e25a93579699758e53ad935e66d88c04ef026860deaadb78b",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-states.png",
+      "bytes": 240573,
+      "sha256": "644a02ed82898bbfa033db9a14d922e738bac48d6008fb5fc6d50bc98493c634",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-dark-states.svg",
+      "bytes": 561550,
+      "sha256": "4047a6bbdff7856c779acc66fa760d3cf316f7fc2a5fd0ed389006cc96ee5076",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-core.png",
+      "bytes": 754527,
+      "sha256": "983be276ec9e54baa1062835553799515bd123506e40c3b3e9471ae6f4f8c7fb",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-core.svg",
+      "bytes": 857649,
+      "sha256": "f2a2a70715892377209552fdb11ec0959e51e41a62350f4c3aac63b3ab6369bd",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-details.png",
+      "bytes": 357436,
+      "sha256": "0ba686363a9ce67108fffc1fa86fb7374c1c3a12761f77116c02442a5ab32503",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-details.svg",
+      "bytes": 1042658,
+      "sha256": "12063eb627cd8d219489680cf7823c021386e2116d0439aa5849e73c9f6d0265",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-extras.png",
+      "bytes": 270123,
+      "sha256": "615851d00275b2461977db74eac73d905960057708fa33713827f2b88222eabc",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-extras.svg",
+      "bytes": 927419,
+      "sha256": "99a1e71513d722dba6c0e3c73b1120eff3acadb8e5495c6612e3c2579fc1374c",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-fold.png",
+      "bytes": 503462,
+      "sha256": "af1d3a6ca31826d61628e2aae9357ce250eb11d4a7076c9f59e9dbd5ad08f502",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1212,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-fold.svg",
+      "bytes": 720079,
+      "sha256": "f7c9164c1f8fd6c5be363992b24ff116adc423753fa5ff09a4680e2662a3f379",
+      "kind": "static SVG document",
+      "dimensions": [
+        1212,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-manage.png",
+      "bytes": 286571,
+      "sha256": "f09fcf53902e3ca9ead339919cbcc74ccf2944585e5ac16a2b1ffca0117c93f7",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-manage.svg",
+      "bytes": 730140,
+      "sha256": "61396e1627b65b27c03946b58c51153ebc8ed5251c5eb100093981454ec82a92",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-onboarding.png",
+      "bytes": 217288,
+      "sha256": "ca21f38866f2cc94a34a90d18ab1cc6d1c7a8584b1409d3bf232117382df8c4b",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-onboarding.svg",
+      "bytes": 313942,
+      "sha256": "6105df22a8b95e599b35ffc5e1f571c664b0b332cde705f345599dae67821497",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-states.png",
+      "bytes": 240508,
+      "sha256": "8bebe105d7db899c1951bce11660dee04bd0083e78be8583bfa9e18017938791",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/signal-light-states.svg",
+      "bytes": 561551,
+      "sha256": "e3e517c4c63221bb0692f73b05f0028cb839cdb63158a1142e4bdc3d69cdd02c",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/studio-dark-core.png",
+      "bytes": 752743,
+      "sha256": "25c9b703f52be24a5a15f8963a14a2ad7228829e75f14f989a58dccd7b7a9cac",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/studio-dark-core.svg",
+      "bytes": 857631,
+      "sha256": "8d0f9feca67c78c132abfa947ba2b1863ee5e200906915bacc01668891cd7f0b",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/studio-light-core.png",
+      "bytes": 755532,
+      "sha256": "61a69e8cb7fa662302cabe819f19bee554ca00e23321c1d7ac2c0398f3b02015",
+      "kind": "static raster mockup",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    },
+    {
+      "file": "rendered-mockups/studio-light-core.svg",
+      "bytes": 857632,
+      "sha256": "30f57b07be14371ab4ab2cd2573354fb64817d4d1fdb2c60af2eb6a2b48bde56",
+      "kind": "static SVG document",
+      "dimensions": [
+        1600,
+        1050
+      ]
+    }
+  ]
+}

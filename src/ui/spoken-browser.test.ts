@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import * as spoken from '../session/spoken';
+import * as presentation from './spoken-presentation';
+import { PodcastLandingData } from './podcast-landing-data';
+import type { SpokenBrowserActions } from './SpokenBrowser';
+const book = '00000000-0000-4000-8000-000000000001', part = '00000000-0000-4000-8000-000000000002', last = '00000000-0000-4000-8000-000000000003';
+type Node = { type?: unknown; props?: Record<string, any> };
+function walk(node: any): Node[] {
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap(walk);
+  const props = node.props || {};
+  return [node, ...walk(props.children), ...walk(props.ListHeaderComponent), ...walk(props.ListFooterComponent), ...walk(props.ListEmptyComponent)];
+}
+function find(tree: Node, predicate: (props: Record<string, any>) => boolean): Node {
+  const value = walk(tree).find(node => predicate(node.props || {})); assert.ok(value); return value;
+}
+function textOf(node: any): string { if (typeof node === 'string') return node; if (Array.isArray(node)) return node.map(textOf).join(''); return node?.props ? textOf(node.props.children) : ''; }
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, active = true) {
+  const backHandlers = new Set<() => boolean>();
+  const slots: any[] = [], effects: (() => void)[] = []; let cursor = 0;
+  const hooks = {
+    useState(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], (v: any) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }]; },
+    useRef(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; },
+    useSyncExternalStore(_subscribe: any, read: any) { return read(); },
+    useEffect(fn: () => any, deps?: any[]) { const i = cursor++, previous = slots[i]; if (!previous || !deps || deps.some((v, index) => !Object.is(v, previous.deps?.[index]))) { slots[i] = { deps, cleanup: previous?.cleanup }; effects.push(() => { slots[i].cleanup?.(); slots[i].cleanup = fn(); }); } },
+  };
+  const jsx = (type: unknown, props: unknown) => ({ type, props });
+  const native = Object.fromEntries(['ActivityIndicator', 'FlatList', 'Modal', 'Pressable', 'ScrollView', 'View'].map(name => [name, name]));
+  const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    './GlassSheet': { GlassSheet: 'GlassSheet' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
+    './ListeningNotes': { ListeningDetails: 'ListeningDetails' },
+    'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../session/spoken': spoken,
+    './components': Object.fromEntries(['ActionButton', 'IconButton', 'Label', 'Notice', 'SectionHeading', 'Title'].map(name => [name, name]).concat([['durationLabel', (value: number) => String(value)] as any])),
+    './Icons': { Icon: 'Icon' }, './theme': { useCadenceTheme: () => ({ colors: {}, reducedMotion: true }) }, './AudiobookRequests': { AudiobookRequests: 'AudiobookRequests' },
+    './FeedSubscription': { FeedSubscription: 'FeedSubscription' }, './SpokenArtwork': { SpokenArtwork: 'SpokenArtwork' }, './SpokenImportHelp': { SpokenImportHelp: 'SpokenImportHelp' }, './spoken-presentation': presentation, './PodcastLanding': { PodcastLanding: 'PodcastLanding' }, './podcast-landing-data': { PodcastLandingData },
+  };
+  const module = { exports: {} as { SpokenBrowser: (props: any) => Node } };
+  const source = ts.transpileModule(readFileSync(new URL('./SpokenBrowser.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  runInNewContext(source, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
+  let searchSignal = 0, requestsSignal = 0;
+  const render = () => { cursor = 0; const value = module.exports.SpokenBrowser({ kind, actions, active, searchSignal, requestsSignal }); effects.splice(0).forEach(fn => fn()); return value; };
+  return { render, search: () => { searchSignal++; }, requests: () => { requestsSignal++; }, setActive: (value: boolean) => { active = value; }, backHandlers,
+    replayEffects: () => { for (const slot of slots) if (slot && Object.hasOwn(slot, 'deps')) { slot.cleanup?.(); slot.cleanup = undefined; slot.deps = undefined; } },
+  };
+}
+test('audiobook requests open inside the shelf, support hardware back, and open an indexed spoken book', async () => {
+  const paths: string[] = [];
+  const f = fixture('books', { capabilities: ['spoken-collections','music-requests'], bookRequests: {scope: 'fixture', api: {} as any},
+    request: async path => { paths.push(path); return path.includes('?') ? {items:[]} : {id:book,kind:'books',title:'The crossing',parts:[]}; },
+    play: async () => { throw Error('Opening a book must leave playback alone'); } });
+  f.render(); await tick();
+  const open = () => find(f.render(), p => p.label === 'Find and request audiobooks').props!.onPress();
+  open(); const panel = f.render(); assert.equal(panel.type, 'AudiobookRequests');
+  assert.equal([...f.backHandlers].at(-1)!(), true);
+  open(); f.render().props!.onOpen(book, 'The crossing'); await tick();
+  assert.ok(paths.includes('/spoken/books/' + book)); assert.notEqual(f.render().type, 'AudiobookRequests');
+});
+test('actual spoken screen makes no catalog or progress request on a legacy server and exposes recovery', async () => {
+  let calls = 0, checked = 0;
+  const f = fixture('books', { capabilities: [], request: async () => { calls++; }, play: async () => undefined, readProgress: async () => { throw Error('Must not load'); }, checkServer: async () => { checked++; } });
+  const screen = f.render(); await tick(); f.render(); assert.equal(calls, 0);
+  find(screen, p => p.label === 'Check server again').props!.onPress(); await tick(); assert.equal(checked, 1);
+  find(f.render(), p => p.label === 'How to add audiobooks').props!.onPress();
+  assert.equal(f.render().type, 'SpokenImportHelp');
+});
+test('actual book chapters and downloads keep ordered parts, author and true final-part provenance', async () => {
+  const plays: spoken.SpokenSelection[] = [], downloads: any[] = [];
+  const actions: SpokenBrowserActions = { capabilities: ['spoken-collections'], request: async path => path.startsWith('/spoken/books?') ? { items: [{ id: book, title: 'The crossing', author: 'A Writer' }] } : {
+    id: book, kind: 'books', title: 'The crossing', author: 'A Writer', narrator: 'A Reader', series: 'Book one', parts: [
+      { assetId: part, title: 'Part one', durationMs: 120000, chapters: [{ title: 'Departure', startMs: 0 }, { title: 'Arrival', startMs: 45000 }] },
+      { assetId: last, title: 'Part two', durationMs: 60000, chapters: [] },
+    ],
+  }, play: async selection => { plays.push(selection); }, download: async (...args) => { downloads.push(args); } };
+  const f = fixture('books', actions); f.render(); await tick();
+  let screen = f.render(); let list = find(screen, p => p.numColumns !== undefined);
+  const card = list.props!.renderItem({ item: list.props!.data[0] }); card.props!.onPress(); await tick();
+  screen = f.render(); list = find(screen, p => p.numColumns !== undefined);
+  assert.equal(list.props!.data.length, 3);
+  const chapter = list.props!.renderItem({ item: list.props!.data[1] });
+  find(chapter, p => p.accessibilityLabel === 'Play Arrival').props!.onPress(); await tick();
+  assert.equal(plays[0]!.startSeconds, 45); assert.equal(plays[0]!.collectionAuthor, 'A Writer');
+  assert.deepEqual(Array.from(plays[0]!.allParts!, p => p.id), [part, last]);
+  screen = f.render(); find(screen, p => p.accessibilityRole === 'tab' && textOf(p.children) === 'Audio files').props!.onPress();
+  screen = f.render(); list = find(screen, p => p.numColumns !== undefined);
+  const row = list.props!.renderItem({ item: list.props!.data[0] });
+  find(row, p => p.label === 'Download Part one').props!.onPress(); await tick();
+  assert.equal(downloads[0][3].entity.id, book); assert.equal(downloads[0][3].lastPartId, last);
+});
+test('actual podcast screen distinguishes subscription episodes from imported parts and resumes the episode identity', async () => {
+  const plays: spoken.SpokenSelection[] = [];
+  const f = fixture('podcasts', { capabilities: ['podcast-rss', 'feed-subscriptions'], request: async path => path === '/podcasts/feeds' ? { items: [{ id: book, title: 'A real feed' }] } : { items: [{ id: part, feedId: book, title: 'A real episode', durationSeconds: 2069, description: '<p>About the episode</p>' }], nextOffset: null }, play: async selection => { plays.push(selection); } });
+  f.render(); await tick(); let screen = f.render();
+  assert.equal(screen.type, 'PodcastLanding');
+  screen.props!.onOpen(screen.props!.data.getSnapshot().feeds.items[0]); await tick();
+  screen = f.render(); let list = find(screen, p => p.numColumns !== undefined);
+  find(list.props!.renderItem({ item: list.props!.data[0] }), p => p.accessibilityLabel === 'Open A real episode').props!.onPress();
+  screen = f.render(); find(screen, p => p.label === 'Play episode').props!.onPress(); await tick();
+  assert.equal(plays[0]!.entity?.kind, 'rss'); assert.equal(plays[0]!.entity?.id, part); assert.equal(plays[0]!.resume, true);
+  assert.equal(plays[0]!.entry.durationSeconds, 2069, 'publisher estimate stays metadata, not a UI resume bound');
+});
+
+test('retained hidden spoken screens neither fetch initially nor intercept Android Back', async () => {
+  let calls = 0;
+  const f = fixture('books', { capabilities: ['spoken-collections'], request: async () => { calls++; return { items: [{ id: book, title: 'A book' }] }; }, play: async () => undefined }, false);
+  f.render(); await tick(); assert.equal(calls, 0); assert.equal(f.backHandlers.size, 0);
+  f.setActive(true); f.render(); await tick(); f.render(); assert.equal(calls, 1); assert.equal(f.backHandlers.size, 1);
+  f.setActive(false); f.render(); assert.equal(f.backHandlers.size, 0);
+  f.setActive(true); const screen = f.render(); await tick(); assert.equal(calls, 1, 'returning preserves the existing library');
+  assert.equal(find(screen, p => p.numColumns !== undefined).props!.data.length, 1);
+});
+
+test('React effect cleanup replay reloads an existing RSS library rather than reporting an empty shelf', async () => {
+  let requests = 0;
+  const f = fixture('podcasts', { capabilities: ['podcast-rss'], request: async path => { if (path === '/podcasts/feeds') { requests++; return { items: [{ id: book, title: 'An existing subscription' }] }; } return { items: [], nextOffset: null }; }, play: async () => undefined });
+  f.render(); await tick(); assert.equal(f.render().props!.data.getSnapshot().feeds.items.length, 1);
+  f.replayEffects(); f.render(); await tick();
+  assert.equal(requests, 2);
+  assert.equal(f.render().props!.data.getSnapshot().feeds.items[0].title, 'An existing subscription');
+});
+
+test('podcast landing remains available without spoken capability and automatically loads both supported libraries', async () => {
+  const paths: string[] = [];
+  const legacy = fixture('podcasts', { capabilities: [], request: async path => { paths.push(path); }, play: async () => undefined });
+  assert.equal(legacy.render().type, 'PodcastLanding'); await tick(); assert.equal(paths.length, 0);
+  const modern = fixture('podcasts', { capabilities: ['podcast-rss', 'spoken-collections'], request: async path => { paths.push(path); return { items: [] }; }, play: async () => undefined });
+  modern.render(); await tick(); assert.deepEqual(paths.sort(), ['/podcasts/feeds', '/spoken/shows?take=100'].sort());
+});
+
+test('unfolding keeps the active book and switching books in the sidebar uses one Back to the shelf', async () => {
+  const books = [{ id: book, title: 'The crossing' }, { id: last, title: 'The return' }];
+  const f = fixture('books', { capabilities: ['spoken-collections'], request: async path => {
+    if (path.includes('?take')) return { items: books };
+    const selected = books.find(item => path.endsWith(item.id))!;
+    return { ...selected, kind: 'books', parts: [] };
+  }, play: async () => {} });
+  f.render(); await tick();
+  let list = find(f.render(), p => p.numColumns !== undefined);
+  list.props!.renderItem({ item: list.props!.data[0] }).props.onPress(); await tick();
+  find(f.render(), p => !!p.onLayout).props!.onLayout({ nativeEvent: { layout: { width: 670 } } });
+  const master = find(f.render(), p => p.accessibilityLabel === 'Audiobook library');
+  assert.ok(master.props!.renderItem({ item: master.props!.data[0] }).props.accessibilityState.selected);
+  master.props!.renderItem({ item: master.props!.data[1] }).props.onPress(); await tick();
+  const screen = f.render(); list = find(screen, p => p.numColumns !== undefined);
+  assert.ok(textOf(list.props!.ListHeaderComponent).includes('The return'));
+  find(screen, p => p.label === 'Back to your library').props!.onPress(); await tick();
+  assert.equal(find(f.render(), p => p.numColumns !== undefined).props!.data.length, 2);
+});
+
+test('the contextual requests shortcut opens audiobook history exactly once', async () => {
+  const f = fixture('books', { capabilities: ['spoken-collections'], bookRequests: { scope: 'test', api: {} as any },
+    request: async () => ({ items: [] }), play: async () => {} });
+  f.render(); await tick();
+  f.requests(); f.render(); assert.equal(f.render().props!.initialTab, 'requests');
+  f.render().props!.onBack(); assert.notEqual(f.render().type, 'AudiobookRequests');
+  f.search(); f.render(); assert.equal(f.render().props!.initialTab, 'find');
+});
+
+test('the contextual podcast search opens the directory and Android Back returns to subscriptions', async () => {
+  const f = fixture('podcasts', { capabilities: ['podcast-rss'], request: async () => ({ items: [] }), play: async () => {} });
+  f.render(); await tick();
+  f.search(); f.render();
+  assert.equal(f.render().props!.data.section, 'discover');
+  assert.equal([...f.backHandlers].at(-1)!(), true);
+  assert.equal(f.render().props!.data.section, 'library');
+});

@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.cadence.offline'
+version = '0.1.0'
+
+android {
+  namespace 'com.cadence.offline'
+  defaultConfig { minSdkVersion 24 }
+}
+
+dependencies {
+  implementation project(':expo-audio')
+  // Exact Media3 version used by the pinned expo-audio source; the project uses implementation visibility.
+  implementation 'androidx.media3:media3-exoplayer:1.9.1'
+  implementation 'androidx.work:work-runtime:2.12.0'
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.json:json:20240303'
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+  testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
+}

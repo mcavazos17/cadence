@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import { palettes, validTheme } from './palettes';
+import { DiscoveryBrowser, likedSongLink } from './discovery-browser';
+import { bookTimeline } from '../listening/book-timeline';
+import { savedTracksId } from '../session/discovery-wire';
+
+type Node = { type: string; props: Record<string, any> };
+const jsx = (type: string, props: Node['props']) => ({ type, props });
+function load(file: string, modules: Record<string, any>) {
+  const exports: Record<string, any> = {};
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: {target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX} }).outputText;
+  runInNewContext(compiled, {exports, require: (id: string) => {
+    if (id === 'react/jsx-runtime') return {jsx, jsxs: jsx};
+    if (!(id in modules)) throw new Error(id);
+    return modules[id];
+  }});
+  return exports;
+}
+
+function findElement(node: any, match: (node: any) => boolean): any {
+  if (Array.isArray(node)) return node.map(child => findElement(child, match)).find(Boolean);
+  if (!node?.props) return undefined;
+  if (match(node)) return node;
+  return [node.props.children].flat().map(child => findElement(child, match)).find(Boolean);
+}
+
+test('Spotify actions reflow under track details for enlarged text and narrow viewports', async () => {
+  let size = {width: 390, fontScale: 1};
+  const opened: string[] = [];
+  const module = load('./DiscoveryLibrary.tsx', {
+    react: {useState: (v: any) => [typeof v === 'function' ? v() : v, () => {}], useRef: (v: any) => ({current: v}),
+      useCallback: (fn: any) => fn, useEffect: () => {}, useSyncExternalStore: (_: any, snapshot: () => any) => snapshot()},
+    'react-native': {View: 'View', FlatList: 'FlatList', StyleSheet: {create: (value: any) => value},
+      useWindowDimensions: () => size, Linking: {openURL: async (url: string) => { opened.push(url); }}},
+    'react-native-safe-area-context': {}, '../session/discovery-wire': {savedTracksId},
+    './discovery-browser': {DiscoveryBrowser, likedSongLink}, './theme': {useCadenceTheme: () => ({colors: palettes.dark.colors})},
+    './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {},
+  });
+  const url = 'https://open.spotify.com/track/0123456789012345678901';
+  for (const [width, fontScale, stacked] of [[390, 1, false], [390, 2, true], [320, 1, true]] as const) {
+    size = {width, fontScale};
+    const screen = module.DiscoveryLibrary({initial:'liked', supported:true, actions:{enabled:false}});
+    const collection = findElement(screen, node => node.type?.name === 'Collection');
+    const list = findElement(collection.type(collection.props), node => node.type === 'FlatList');
+    const row = list.props.renderItem({index:0, item:{type:'slot',item:{title:'Song',artist:'Artist',status:'missing',spotifyTrackUrl:url}}});
+    const link = findElement(row, node => node.props.accessibilityRole === 'link');
+    const rowStyle = Object.assign({}, ...row.props.style);
+    const linkStyle = Object.assign({}, ...link.props.style);
+    assert.equal(rowStyle.flexDirection, stacked ? 'column' : 'row');
+    assert.equal(linkStyle.maxWidth, stacked ? '100%' : 90);
+    assert.ok(linkStyle.minHeight >= 48 && linkStyle.minWidth >= 48);
+    assert.equal(link.props.accessibilityLabel, 'Open Song by Artist in Spotify');
+    await link.props.onPress();
+  }
+  assert.deepEqual(opened, [url, url, url]);
+});
+
+function playerFixture(fontScale = 1) {
+  const colors = palettes.cyberpunk.colors;
+  return load('./Player.tsx', {
+    '../playback': {},
+    react: { memo: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useState: (value: unknown) => [value, () => {}] },
+    'react-native': { Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale}), StyleSheet: { create: (value: unknown) => value }, View: 'View' },
+    '@react-native-community/slider': { __esModule: true, default: 'NativeSlider' },
+    './theme': { useCadenceTheme: () => ({ colors, appearance: 'dark' }) },
+    './GlassSheet': { GlassSheet: 'GlassSheet' }, './glass': { glassMaterial: () => ({}) },
+    './components': {durationLabel: String}, './Icons': {}, './Motion': {}, './PlaybackOptions': {},
+    '../playback/controls': {DEFAULT_CONTROLS: {skipForwardSeconds: 30, skipBackwardSeconds: 15}}, './Bookmarks': {}, './ListeningNotes': {}, './SourceFacts': {}, '../listening/book-timeline': {bookTimeline},
+  });
+}
+
+test('the player keeps queue text inset and lets enlarged count labels stack inside the open-queue control', () => {
+  for (const fontScale of [1, 1.6]) {
+    let opened = false;
+    const panel = playerFixture(fontScale).PlayerPanel({ commands: {}, onQueue: () => { opened = true; }, snapshot: {
+      status: 'paused', index: 0, positionSeconds: 0, durationSeconds: 60,
+      queue: ['Current', 'Next'].map(title => ({ id: title, title, mediaKind: 'music' })),
+    } });
+    const button = findElement(panel, node => node.props.accessibilityLabel === 'View queue');
+    const [labels, arrow] = button.props.children;
+    assert.ok(button.props.style.minHeight >= 48 && button.props.style.paddingVertical > 0);
+    assert.equal(Object.assign({}, ...labels.props.style).flexDirection, fontScale === 1 ? 'row' : 'column');
+    assert.deepEqual(Array.from(labels.props.children, (child: Node) => child.props.children), ['Queue', 'Up next (1)']);
+    assert.equal(arrow.props.name, 'chevron');
+    button.props.onPress();
+    assert.equal(opened, true);
+  }
+});
+
+test('a shuffled queue remains navigable at the final catalog index', () => {
+  const queue = ['First', 'Second', 'Third'].map((title, index) => ({ id: String(index), title, mediaKind: 'music' }));
+  const panel = playerFixture().PlayerPanel({ commands: {}, onQueue() {}, snapshot: {
+    status: 'paused', index: 2, positionSeconds: 0, durationSeconds: 60, queue,
+    controls: { shuffle: true, repeat: 'off' },
+  } });
+  assert.ok(findElement(panel, node => node.props.children === 'Shuffle on · 3 tracks'));
+  assert.equal(findElement(panel, node => node.props.label === 'Next track').props.disabled, false);
+  assert.equal(findElement(panel, node => node.props.item?.id === '0').props.index, 0);
+});
+
+test('the Android player keeps an opaque rail behind the native accessible seek control', () => {
+  const colors = palettes.cyberpunk.colors, player = playerFixture();
+  let queueOpened = false;
+  const panel = player.PlayerPanel({ commands: {}, onQueue: () => { queueOpened = true; }, onCredit: () => {}, snapshot: {
+    status: 'playing', index: 0, positionSeconds: 5, durationSeconds: 60,
+    queue: [{ id: 'song', mediaKind: 'music', title: 'Track', artist: 'Artist', albumTitle: 'Album' }],
+  } });
+  const findControl = (label: string) => findElement(panel, node => node.props.accessibilityLabel === label);
+  const queueButton = findElement(panel, node => node.props.name === 'queue' && node.props.label?.startsWith('View queue'));
+  assert.ok(queueButton);
+  queueButton.props.onPress();
+  assert.equal(queueOpened, true);
+  for (const label of ['View artist Artist', 'View album Album']) {
+    const target = findControl(label);
+    assert.ok(target, label);
+    const style = Object.assign({}, ...[target.props.style].flat());
+    assert.ok(style.minWidth >= 48 && style.minHeight >= 48, label);
+  }
+  const seek = findControl('Playback position');
+  assert.ok(seek);
+  const [rail, native] = seek.type(seek.props).props.children;
+  assert.equal(rail.props.pointerEvents, 'none');
+  assert.equal(rail.props.importantForAccessibility, 'no');
+  assert.equal(rail.props.style[1].backgroundColor, colors.secondary);
+  assert.equal(native.type, 'NativeSlider');
+  assert.equal(native.props.maximumTrackTintColor, 'transparent');
+  assert.equal(native.props.accessibilityValue.now, 5);
+  assert.equal(native.props.onSlidingComplete, seek.props.onSlidingComplete);
+});
+
+test('the book desk seeks embedded chapters in their own file and uses the full book for overall progress', async () => {
+  const first = {id: 'a', title: 'First', durationSeconds: 70};
+  const second = {id: 'b', title: 'Second', durationSeconds: 30, chapters: [{title: 'Arrival', startSeconds: 0}, {title: 'Departure', startSeconds: 10}]};
+  const calls: (string | number)[] = [];
+  const panel = playerFixture().PlayerPanel({
+    commands: {seek: async (value: number) => calls.push(value), play: async () => calls.push('play')}, onQueue: () => {},
+    snapshot: {status: 'playing', index: 0, positionSeconds: 5, durationSeconds: 30, queue: [{...second, mediaKind: 'audiobook'}]},
+    book: {entry: second, parts: [second], allParts: [first, second], completeBook: true, collectionTitle: 'Miles'},
+    bookmarks: {jump: async (part: string, position: number) => calls.push(part, position)},
+  });
+  const control = (label: string) => findElement(panel, node => node.props.accessibilityLabel === label);
+  assert.equal(control('Book progress').props.accessibilityValue.now, 75);
+  assert.equal(control('Playback position').props.maximumValue, 10);
+  control('Play chapter 3, Departure').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  control('Play chapter 1, First').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [10, 'play', 'a', 0]);
+});
+
+test('presses, destination changes and selection updates respect reduced motion', () => {
+  const calls: string[] = [];
+  let reducedMotion = false;
+  let slot = 0;
+  const state: any[] = [];
+  const cell = (initial: () => any) => { const i = slot++; return state[i] ??= initial(); };
+  const effect = (f: () => any) => { f(); };
+  const react = {
+    useMemo: (f: () => any) => f(), useEffect: effect, useLayoutEffect: effect,
+    useState: (f: () => any) => [cell(f)], useRef: (v: any) => cell(() => ({current: v})),
+  };
+  class Value {
+    constructor(public value: number) {}
+    setValue(v: number) { this.value = v; }
+    interpolate() { return this; }
+    stopAnimation() {}
+  }
+  const tween = (kind: string) => (v: Value, options: any) => ({
+    start() { assert.equal(options.useNativeDriver, true); assert.equal(options.isInteraction, false); calls.push(kind); v.setValue(options.toValue); },
+    stop() {},
+  });
+  const motion = load('./Motion.tsx', {react, './theme': {useCadenceTheme: () => ({reducedMotion, colors: {}})}, 'react-native': {
+    StyleSheet: {flatten: () => ({})}, Easing: {out: () => () => {}}, Animated: {Value, timing: tween('timing'), spring: tween('spring'), createAnimatedComponent: () => 'animated-control', View: 'animated-view'},
+  }});
+  function render(fn: string, props: any) { slot = 0; return motion[fn](props) as Node; }
+  let button = render('MotionPressable', {});
+  button.props.onPressIn({}); button.props.onPressOut({});
+  assert.deepEqual(calls.splice(0), ['timing', 'spring']);
+  reducedMotion = true;
+  button = render('MotionPressable', {});
+  assert.equal(button.type, 'animated-control');
+  button.props.onPressIn({}); button.props.onPressOut({});
+  assert.deepEqual(calls, []);
+
+  state.length = 0;
+  reducedMotion = false;
+  render('MotionScene', {destination:'music', variant:'tab'});
+  render('MotionScene', {destination:'books', variant:'tab'});
+  assert.deepEqual(calls.splice(0), ['timing']);
+  reducedMotion = true;
+  render('MotionScene', {destination:'podcasts', variant:'tab'});
+  assert.deepEqual(calls, []);
+  state.length = 0;
+  const indicator = render('MotionSelection', {active:false});
+  render('MotionSelection', {active:true});
+  assert.equal(indicator.props.accessibilityElementsHidden, true);
+  assert.equal(state[0].value, 1);
+  assert.deepEqual(calls, []);
+});
+
+test('motion and appearance choices persist independently while old reads are outstanding', async () => {
+  const slots: any[] = [];
+  let cursor = 0;
+  const pending = new Map<string, (value: string | null) => void>();
+  const writes = new Map<string, string>();
+  const react = {
+    createContext: () => ({Provider: 'preferences'}), useMemo: (f: () => any) => f(), useCallback: (fn: Function) => fn,
+    useRef: (initial: any) => {const i = cursor++; return slots[i] ??= {current:initial};},
+    useEffect: (effect: () => void) => {const i = cursor++; if (!slots[i]) {slots[i] = true; effect();}},
+    useState: (initial: any) => {const i = cursor++; return [slots[i] ??= initial, (next: any) => { slots[i] = next; }];},
+  };
+  const mod = load('./AppearancePreferences.tsx', {react, './theme': {CadenceThemeProvider: 'theme'}, './palettes': {validTheme},
+    'expo-secure-store': {getItemAsync: (key: string) => new Promise(resolve => pending.set(key, resolve)),
+      setItemAsync: async (key: string, value: string) => {writes.set(key, value);} },
+  });
+  const render = () => {cursor = 0; return mod.AppearancePreferences({}) as Node;};
+  const first = render();
+  assert.equal(first.props.children.props.preference, 'cyberpunk');
+  assert.equal(first.props.children.props.reduceMotion, true);
+  const prefs = first.props.value;
+  await prefs.setReduceMotion(true);
+  pending.get('cadence.theme.v1')!('apricot');
+  pending.get('cadence.reduce-motion.v1')!('false');
+  await new Promise(resolve => setImmediate(resolve));
+  const restored = render().props;
+  assert.equal(restored.children.props.preference, 'apricot');
+  assert.equal(restored.children.props.reduceMotion, true);
+  assert.equal(writes.get('cadence.reduce-motion.v1'), 'true');
+  await Promise.all([prefs.setTheme('pine'), prefs.setTheme('system'), prefs.setReduceMotion(false)]);
+  assert.equal(render().props.value.theme, 'system');
+  assert.equal(writes.get('cadence.theme.v1'), 'system');
+  assert.equal(writes.get('cadence.reduce-motion.v1'), 'false');
+});
