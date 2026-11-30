@@ -9,13 +9,39 @@ import type { PreparedSpoken } from '../listening/use-spoken-progress';
 import type { SpokenSelection } from '../session/spoken';
 import type { OfflineSpokenPlan } from '../listening/offline-spoken';
 import { phoneProgress } from './phone-controls';
+import type { ListeningJournal } from '../listening/journal';
+import type { NativeProgressContext } from '../listening/native-checkpoint';
 
 export const conflictMessage = 'Review the saved listening position in Cadence on your phone when parked.';
 const always = () => true;
+let watched: { binding: string; stop: () => void } | undefined;
+
+// The native player keeps checkpointing while JS is suspended. Every accepted or
+// locally queued write advances its CAS revision just as it does on the phone.
+function followJournal(journal: ListeningJournal, context: NativeProgressContext) {
+  if (watched?.binding === context.bindingId) return;
+  watched?.stop();
+  const update = () => {
+    const view = journal.getSnapshot(context.entity);
+    const next = view?.nativeContext;
+    if (phoneProgress() || !next || next.bindingId !== context.bindingId || !matchesNativeQueue(next, playback.getSnapshot())) {
+      watched?.stop();
+      watched = undefined;
+      return;
+    }
+    if (!view.conflict) setQueueSpokenContext(next);
+  };
+  watched = { binding: context.bindingId, stop: journal.subscribe(update) };
+  update();
+}
+
 export async function checkpointCarSpoken(current = always) {
   if (phoneProgress()) return;
   const recovered = await recoverNativeListening(await getListeningJournal(),readQueueJournal,current);
   if (!recovered || !current()) return;
+  if (matchesNativeQueue(recovered.checkpoint, playback.getSnapshot())) {
+    followJournal(recovered.journal, recovered.checkpoint);
+  }
   // Persisted native checkpoints also cover suspended JS, service restarts and OS seeks.
   const state = await recovered.journal.flush(recovered.checkpoint.entity);
   if (current() && state.conflict && matchesNativeQueue(recovered.checkpoint,playback.getSnapshot())) {
@@ -71,7 +97,8 @@ export async function carSpoken(selection: SpokenSelection, current: () => boole
       await playback.stop();
       throw new Error('The listening queue changed.');
     }
-    void prepared.journal?.flush(s.entity!).catch(()=>undefined);
+    followJournal(prepared.journal!, saved.value);
+    void prepared.journal!.flush(s.entity!).catch(()=>undefined);
   }
   if (resume && current()) await playback.play();
 }
