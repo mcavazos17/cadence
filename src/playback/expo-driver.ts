@@ -60,8 +60,10 @@ export function createExpoPlaybackDriver(): NativePlaybackDriver {
       // iOS AVURLAsset does not expose redirect fencing through this SDK API.
       // Keep credentials out of that unverified transport until a native adapter is proven.
       if (Platform.OS !== 'android') throw new PlaybackCommandError('platform_unverified');
+      // Long-form playback owns media focus. Omitting an earpiece preference leaves
+      // the selected speaker, wired, Bluetooth or projected output to Android.
       await setAudioModeAsync({ shouldPlayInBackground: true, playsInSilentMode: true,
-        interruptionMode: 'doNotMix', allowsRecording: false });
+        interruptionMode: 'doNotMixPersistent', allowsBackgroundRecording: false });
     },
     async setQueue(queue, index, startSeconds = 0) {
       const captured = ++revision;

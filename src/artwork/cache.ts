@@ -181,9 +181,13 @@ async function fetchCover(scope: string, kind: Kind, id: string, size: Size, fil
   }
 }
 
-export async function fetchArtwork(scope: string, kind: Kind, id: string, size: Size) {
+export async function fetchArtwork(scope: string, kind: Kind, id: string, size: Size, reuseCachedSize = false) {
   if (artworkScope() !== scope || !uuid.test(id)) return;
   open(scope);
+  if (reuseCachedSize) {
+    const cached = cachedArtwork(scope, kind, id, size);
+    if (cached) return cached;
+  }
   // Earlier cache writers could publish a URI before its asynchronous write finished.
   // A new filename also invalidates Android's cached decoding result on upgrade.
   const filename = `${kind}-${id.toLowerCase()}-${size}-v3.cover`;
@@ -208,9 +212,14 @@ export async function fetchArtwork(scope: string, kind: Kind, id: string, size: 
 
 /** Player, queue and mini player can share an album tile that already decoded at another size. */
 export function cachedAlbumArtwork(scope: string, albumId: string, size: Size) {
-  if (scope !== artworkScope() || active?.scope !== scope || !uuid.test(albumId)) return;
+  return cachedArtwork(scope, 'albums', albumId, size);
+}
+
+/** Reuse an exact cover the phone decoded at any supported size. */
+export function cachedArtwork(scope: string, kind: Kind, id: string, size: Size) {
+  if (scope !== artworkScope() || active?.scope !== scope || !uuid.test(id)) return;
   for (const edge of new Set([size, 640, 320, 128])) {
-    const entry = entries.get(`albums-${albumId.toLowerCase()}-${edge}-v3.cover`);
+    const entry = entries.get(`${kind}-${id.toLowerCase()}-${edge}-v3.cover`);
     if (entry?.file.exists && Date.now() - (entry.file.modificationTime ?? 0) < maxAge) {
       entry.used = Date.now();
       return entry.file.uri;

@@ -19,9 +19,10 @@ function harness(load: () => Promise<PlaybackPreferences>, update: (patch: Parti
   bulkInstall?: (sources: { uri: string; headers: Record<string, string>; name: string }[], index: number, startMs: number) => void) {
   const created: { currentIndex: number; preferences: unknown[][]; kinds: string[]; teardown: string[]; destroy(): void; [key: string]: unknown }[] = [];
   const journals: string[] = [];
+  const audioModes: unknown[] = [];
   const exports: { createExpoPlaybackDriver?: () => NativePlaybackDriver } = {};
   const modules: Record<string, unknown> = {
-    'expo-audio': { setAudioModeAsync: async () => {}, createAudioPlaylist: () => {
+    'expo-audio': { setAudioModeAsync: async (mode: unknown) => { audioModes.push(mode); }, createAudioPlaylist: () => {
       let listener: ((value: unknown) => void) | undefined; let added = 0;
       const player = { currentIndex: 0, preferences: [] as unknown[][], kinds: [] as string[], teardown: [] as string[],
         addListener: (_: string, callback: (value: unknown) => void) => { listener = callback; return { remove() {} }; },
@@ -44,8 +45,15 @@ function harness(load: () => Promise<PlaybackPreferences>, update: (patch: Parti
     './preferences': { DEFAULT_PREFERENCES }, './preferences-native': { playbackPreferences: { load, update } },
   };
   runInNewContext(source, { exports, require: (name: string) => { assert.ok(name in modules, `Unmocked driver import ${name}`); return modules[name]; } });
-  return { driver: exports.createExpoPlaybackDriver!(), created, journals };
+  return { driver: exports.createExpoPlaybackDriver!(), created, journals, audioModes };
 }
+
+test('Android initializes long-form media focus without selecting a communication device', async () => {
+  const h = harness(async () => DEFAULT_PREFERENCES, async () => DEFAULT_PREFERENCES);
+  await h.driver.initialize();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.audioModes)), [{ shouldPlayInBackground: true, playsInSilentMode: true,
+    interruptionMode: 'doNotMixPersistent', allowsBackgroundRecording: false }]);
+});
 
 test('logout during preference restore cannot create or attach a late native queue', async () => {
   const ready = deferred<PlaybackPreferences>(); const h = harness(() => ready.promise, async () => DEFAULT_PREFERENCES);

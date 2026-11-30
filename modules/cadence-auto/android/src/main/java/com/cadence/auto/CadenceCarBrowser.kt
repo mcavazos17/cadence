@@ -14,6 +14,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.MediaSessionManager
+import androidx.media.utils.MediaConstants
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactInstanceEventListener
 import com.facebook.react.bridge.Arguments
@@ -35,6 +36,7 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     override fun onReactContextInitialized(context: ReactContext) { dispatch(context) }
   }
   private var metadataKey: String? = null
+  private val art by lazy { CarArtwork(this) }
   private var attaching = false
 
   companion object {
@@ -78,6 +80,7 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     val principal = MediaSessionManager.RemoteUserInfo(clientPackageName, -1, clientUid)
     val trustedAuto = clientPackageName == AUTO && packageManager.checkSignatures(AUTO, GMS) == PackageManager.SIGNATURE_MATCH
     if (clientUid != Process.myUid() && !trustedAuto && !MediaSessionManager.getSessionManager(this).isTrustedForMediaControl(principal)) return null
+    art.connected(clientPackageName)
     // A host may open its transport UI without ever subscribing to a folder.
     // MediaBrowserService holds onConnected until the first session token is set.
     if (!attaching) {
@@ -94,7 +97,11 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
         }
       }
     }
-    val extras = Bundle().apply { putBoolean("android.media.browse.SEARCH_SUPPORTED", true) }
+    val extras = Bundle().apply {
+      putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
+      putInt(MediaConstants.DESCRIPTION_EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.DESCRIPTION_EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
+      putInt(MediaConstants.DESCRIPTION_EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.DESCRIPTION_EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+    }
     val root = when {
       rootHints?.getBoolean(BrowserRoot.EXTRA_RECENT) == true -> "recent"
       rootHints?.getBoolean(BrowserRoot.EXTRA_OFFLINE) == true -> "downloads"
@@ -104,16 +111,25 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
   }
 
   override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
+    val client = currentBrowserInfo.packageName
     result.detach()
-    request("browse", parentId) { result.sendResult(items(it)) }
+    request("browse", parentId) { result.sendResult(items(it, client)) }
   }
 
   override fun onSearch(query: String, extras: Bundle?, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
+    val client = currentBrowserInfo.packageName
     result.detach()
-    request("search", query.take(160)) { result.sendResult(items(it)) }
+    request("search", query.take(160)) { result.sendResult(items(it, client)) }
   }
 
-  private fun items(reply: JSONObject?): MutableList<MediaBrowserCompat.MediaItem>? {
+  private fun contentStyle(grid: Boolean, category: Boolean = false) = when {
+    grid && category -> MediaConstants.DESCRIPTION_EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM
+    grid -> MediaConstants.DESCRIPTION_EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+    category -> MediaConstants.DESCRIPTION_EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_LIST_ITEM
+    else -> MediaConstants.DESCRIPTION_EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+  }
+
+  private fun items(reply: JSONObject?, client: String): MutableList<MediaBrowserCompat.MediaItem>? {
     if (reply?.optBoolean("ok") == false) {
       val message = reply.optString("message", "Open Cadence on your phone when parked.")
       val description = MediaDescriptionCompat.Builder().setMediaId("help").setTitle(message).build()
@@ -123,12 +139,34 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     val items = mutableListOf<MediaBrowserCompat.MediaItem>()
     for (i in 0 until minOf(array.length(), 130)) {
       val row = array.optJSONObject(i) ?: continue
+      val browsable = row.optBoolean("browse")
+      val key = row.optString("artKey")
+      val icon = CarArtwork.icon(row.optString("icon"))
+      val styles = Bundle().apply {
+        if (row.has("style")) putInt(MediaConstants.DESCRIPTION_EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM,
+          contentStyle(row.optString("style") == "grid", browsable && !CarArtwork.validKey.matches(key)))
+        if (row.has("childrenStyle")) {
+          val childStyle = contentStyle(row.optString("childrenStyle") == "grid")
+          putInt(MediaConstants.DESCRIPTION_EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, childStyle)
+          putInt(MediaConstants.DESCRIPTION_EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, childStyle)
+        }
+      }
       val description = MediaDescriptionCompat.Builder().setMediaId(row.getString("id"))
-        .setTitle(row.getString("title").take(240)).setSubtitle(row.optString("subtitle").take(240)).build()
-      val flags = if (row.optBoolean("browse")) MediaBrowserCompat.MediaItem.FLAG_BROWSABLE else MediaBrowserCompat.MediaItem.FLAG_PLAYABLE
+        .setTitle(row.getString("title").take(240)).setSubtitle(row.optString("subtitle").take(240))
+        .setIconUri(art.uri(key, icon, client)).setExtras(styles).build()
+      val flags = if (browsable) MediaBrowserCompat.MediaItem.FLAG_BROWSABLE else MediaBrowserCompat.MediaItem.FLAG_PLAYABLE
       items.add(MediaBrowserCompat.MediaItem(description, flags))
     }
     return items
+  }
+
+  internal fun resolveArtwork(key: String, done: (Pair<String?, Int>?) -> Unit) {
+    val fallback = art.fallback(key)
+    if (fallback == null) { done(null); return }
+    request("artwork", key) { response ->
+      if (bound !== this) done(null)
+      else done((response?.takeIf { it.optBoolean("ok") }?.optString("fileUri")?.takeIf { it.isNotEmpty() }) to fallback)
+    }
   }
 
   private fun command(action: String, value: String = "") {
@@ -187,20 +225,25 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     val status = PlaybackStateCompat.Builder().setActions(actions).setState(state, position, speed, SystemClock.elapsedRealtime())
     if (state == PlaybackStateCompat.STATE_ERROR) status.setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, item.optString("error", "Open Cadence on your phone to check your connection."))
     controls.setPlaybackState(status.build())
-    val key = listOf("id","title","artist","album","duration").joinToString("\u0000") { item.optString(it) }
+    val key = listOf("id","title","artist","album","duration","artKey","icon").joinToString("\u0000") { item.optString(it) }
     if (key != metadataKey) {
       metadataKey = key
+      val image = art.uri(item.optString("artKey"), CarArtwork.icon(item.optString("icon")), playing = true).toString()
       controls.setMetadata(if (!item.has("id")) null else MediaMetadataCompat.Builder()
         .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, item.optString("id"))
         .putString(MediaMetadataCompat.METADATA_KEY_TITLE, item.optString("title"))
         .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, item.optString("artist"))
         .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, item.optString("album"))
+        .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, image)
+        .putString(MediaMetadataCompat.METADATA_KEY_ART_URI, image)
+        .putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, image)
         .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, item.optLong("duration")).build())
     }
   }
 
   override fun onDestroy() {
     bound = null
+    art.close()
     host?.removeReactInstanceEventListener(ready)
     val requests = pending.values.toList()
     pending.clear()

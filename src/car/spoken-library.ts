@@ -15,12 +15,16 @@ export async function spokenRows(read: Read, key: string, cursor: string): Promi
   const start = scope.kind === 'show' && /^\d{1,5}$/.test(cursor) ? Number(cursor) : 0;
   const entries = scope.kind === 'show' ? page.items.slice(start,start+40) : page.items;
   const rows: CarRow[] = entries.filter(x=>x.trackId !== null).map(x => {
-    if (kind === 'books') return {id:'book/'+x.id,title:x.title,subtitle:x.author};
-    if (kind === 'shows' || kind === 'feeds') return {id:(kind==='shows'?'show/':'feed/')+x.id,title:x.title,subtitle:x.author,browse:true};
-    return {id:(kind==='show'?'episode/':'rss/')+id+'/'+x.id,title:x.title,subtitle:x.author ?? page.title};
+    if (kind === 'books') return {id:'book/'+x.id,title:x.title,subtitle:x.author,icon:'books',style:'grid',covers:[{kind:'books',id:x.id}]};
+    if (kind === 'shows' || kind === 'feeds') return {id:(kind==='shows'?'show/':'feed/')+x.id,title:x.title,subtitle:x.author,browse:true,
+      icon:'podcasts',style:'grid',childrenStyle:'list',covers:[{kind:kind==='shows'?'imported-show':'podcast-feeds',id:x.id}]};
+    const covers = kind === 'show' ? (x.trackId ? [{kind:'tracks' as const,id:x.trackId}] : [])
+      : [...(x.artworkRef ? [x.artworkRef] : []), {kind:'podcast-feeds' as const,id:id!}];
+    return {id:(kind==='show'?'episode/':'rss/')+id+'/'+x.id,title:x.title,subtitle:x.author ?? page.title,
+      icon:'podcasts',style:'list',covers};
   });
   const next = scope.kind === 'show' && start+40 < page.items.length ? String(start+40) : page.next;
-  if (next) rows.push({id:key+'?'+encodeURIComponent(next),title:'More',browse:true});
+  if (next) rows.push({id:key+'?'+encodeURIComponent(next),title:'More',browse:true,icon:'next'});
   return rows;
 }
 export async function carSpokenSelection(read: Read, mediaId: string): Promise<SpokenSelection> {

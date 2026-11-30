@@ -4,6 +4,10 @@
     <package android:name="com.google.android.gms"/>
   </queries>
   <application>
+    <provider android:name="com.cadence.auto.CarArtworkProvider"
+      android:authorities="${applicationId}.carart" android:exported="false">
+      <grant-uri-permission android:pathPrefix="/art/" />
+    </provider>
     <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/cadence_automotive_app"/>
     <service android:name="com.cadence.auto.CadenceCarBrowser" android:exported="true">
       <intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter>

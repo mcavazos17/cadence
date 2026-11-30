@@ -60,6 +60,8 @@ test('protected artwork waits for the completed Expo write before exposing a fil
   assert.equal(storage.get(ready),image);
   assert.deepEqual(JSON.parse(decodeURIComponent(String(storage.get(ready+'.json')))),credit);
   assert.equal(await api.fetchArtwork(scope,'albums',id,640),ready);
+  assert.equal(await api.fetchArtwork(scope,'albums',id,320,true),ready,'a car request reuses the phone jacket at its retained size');
+  assert.equal(requests,1);
   assert.equal(api.cachedAlbumArtwork(scope,id,128),ready, 'A small player row reuses the visible grid tile');
   const track='2df4b2e3-baed-433f-acd8-4ff57b9bcbff';
   api.rememberTrackAlbum(scope,track,{id,albumId:id,available:true});

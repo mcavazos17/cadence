@@ -16,7 +16,7 @@ export interface QueueItem {
   /** Credential-free identifiers of the exact remote audio request, for catalog format details. */
   catalogSource?: { trackId: string; assetId?: string };
   /** Protected same-server cover identity. Publisher URLs never enter the queue. */
-  artworkRef?: { kind: 'tracks' | 'albums' | 'podcast-feeds' | 'podcast-episodes'; id: string };
+  artworkRef?: { kind: 'tracks' | 'albums' | 'books' | 'podcast-feeds' | 'podcast-episodes'; id: string };
   mediaKind: 'music' | 'podcast' | 'audiobook';
 }
 

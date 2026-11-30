@@ -23,9 +23,36 @@ function fixture() {
 
 test('car root and downloaded music remain browsable without a network call', async () => {
   const {browser,calls} = fixture();
-  assert.deepEqual((await browser.browse('root')).map(x=>x.id), ['library','playlists','downloads','queue']);
+  const root = await browser.browse('root');
+  assert.deepEqual(root.map(x=>x.id), ['music','podcasts','books','downloads']);
+  assert.deepEqual(root.map(x=>x.childrenStyle), ['list','grid','grid','list']);
+  const music = await browser.browse('music');
+  assert.ok(music.find(x=>x.title === 'Liked Songs'));
+  assert.ok(music.find(x=>x.id === 'albums' && x.childrenStyle === 'grid'));
+  assert.ok(music.find(x=>x.id === 'queue'));
   assert.deepEqual(await browser.browse('downloads'), []);
   assert.equal(calls.length,0);
+});
+
+test('cover-led search and podcast browsing reuse metadata and keep the book directly playable', async () => {
+  const requests: string[] = [];
+  const api = { listeningIdentity: {libraryId:one}, capabilities:['spoken-collections','podcast-rss'],
+    requestCatalog: async (path: string) => {
+      requests.push(path);
+      if (path.startsWith('/spoken/books')) return {items:[{id:one,title:'Morning Star',author:'Pierce Brown'}]};
+      if (path.startsWith('/spoken/shows')) return {items:[]};
+      if (path === '/podcasts/feeds') return {items:[{id:two,title:'Radio Rental',hasArtwork:true}]};
+      return {items:[], total:0};
+    } };
+  const browser = new CarLibrary(api as unknown as SessionClient,async()=>emptyDownloads);
+  const shows = await browser.browse('podcasts');
+  assert.deepEqual(shows[0]?.covers, [{kind:'podcast-feeds',id:two}]);
+  const books = await browser.search('morning star');
+  assert.deepEqual(books.map(x=>[x.id,x.style,x.browse,x.covers]), [['book/'+one,'grid',undefined,[{kind:'books',id:one}]]]);
+  assert.equal((await browser.search('rental'))[0]?.id,'feed/'+two);
+  assert.equal(requests.filter(p=>p.startsWith('/spoken/books')).length,1);
+  assert.equal(requests.filter(p=>p === '/podcasts/feeds').length,1);
+  assert.ok(requests.every(p=>!p.includes('artwork')));
 });
 
 test('car folders keep opaque cursors intact and selected songs retain the browsed queue order', async () => {

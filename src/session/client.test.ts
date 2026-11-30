@@ -230,9 +230,10 @@ test('a selected book part and its contiguous successors need no identity round 
   const entries = Array.from({ length: 20 }, (_, n) => ({ id: key(n), trackId: n === 12 ? null : key(100 + n),
     kind: 'part' as const, title: 'Part ' + n }));
   const select = (n: number) => ({ entry: entries[n]!, parts: entries.slice(n), allParts: entries,
-    mediaKind: 'audiobook' as const, startSeconds: 32, collectionTitle: 'Book' });
+    mediaKind: 'audiobook' as const, startSeconds: 32, collectionTitle: 'Book',entity:{kind:'books' as const,id:key(99)} });
   const result = await f.client.queueSpoken(select(8), () => true);
   assert.deepEqual(result.items.map(x => x.id), entries.slice(8, 12).map(x => x.id));
+  assert.ok(result.items.every(part => part.artworkRef?.kind === 'books' && part.artworkRef.id === key(99)));
   assert.equal(result.items[0]?.source.uri, 'https://a.example/api/mobile/v1/tracks/' + key(108) + '/stream?asset=' + key(8));
   assert.match(result.notice!, /Part 12/);
   await assert.rejects(f.client.queueSpoken(select(12), () => true), /unavailable/);

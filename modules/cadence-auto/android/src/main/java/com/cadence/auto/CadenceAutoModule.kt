@@ -10,6 +10,7 @@ class CadenceAutoModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CadenceAuto")
+    Function("artworkKey") { identity: String -> CarArtwork.key(identity) }
     Function("reply") { request: String, response: String ->
       main.post { CadenceCarBrowser.bound?.reply(request, response) }
       Unit

@@ -42,6 +42,21 @@ const progressivePlaylistFactory = `          playlist.setMediaSourceCreator { s
           }`;
 const files = [
   { path: modulePath, expected: '6613ccc5b2ed971ec6ff4fa65ccafc04cce95f88d6e21d88a12cd3d124b9a523', replacements: [
+    // Cadence has no call/earpiece mode. Forward an explicit preference only:
+    // the upstream false default calls setSpeakerphoneOn(true) on every startup.
+    { before: '      updatePlaySoundThroughEarpiece(mode.shouldRouteThroughEarpiece ?: false)',
+      after: '      mode.shouldRouteThroughEarpiece?.let { updatePlaySoundThroughEarpiece(it) }' },
+    { before: '  private fun requestAudioFocus(): AudioFocusResult {',
+      after: '  private fun requestAudioFocus(playable: Playable? = null): AudioFocusResult {' },
+    { before: '    val focusResult = requestAudioFocus()\n    if (focusResult == AudioFocusResult.FAILED)',
+      after: '    val focusResult = requestAudioFocus(playable)\n    if (focusResult == AudioFocusResult.FAILED)' },
+    { before: '      audioFocusRequest = AudioFocusRequest.Builder(requestType).run {',
+      after: `      val source = playable ?: allPlayables.firstOrNull { it.shouldResumeAfterFocus() }
+      val contentType = if (source?.player?.audioAttributes?.contentType == AudioAttributes.CONTENT_TYPE_SPEECH)
+        AudioAttributes.CONTENT_TYPE_SPEECH else AudioAttributes.CONTENT_TYPE_MUSIC
+      audioFocusRequest = AudioFocusRequest.Builder(requestType).run {` },
+    { before: '            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)',
+      after: '            .setUsage(AudioAttributes.USAGE_MEDIA)\n            .setContentType(contentType)' },
     { before: '          playlist.loopMode = loop', after: '          playlist.loopMode = loop\n          playlist.onCadencePause = { releaseAudioFocusIfUnused() }' },
     { before: '      Function("skipTo") { playlist: AudioPlaylist, index: Int ->', after: `      Function("cadenceSetRate") { playlist: AudioPlaylist, rate: Double ->
         runOnMain { playlist.cadenceSetRate(rate) }
@@ -153,6 +168,11 @@ ${progressivePlaylistFactory}` },
 
   internal fun cadenceUpdateOptions() {
     val spoken = cadenceSpoken()
+    val contentType = if (spoken) androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH else androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC
+    if (ref.audioAttributes.contentType != contentType) {
+      // Expo owns focus for UI, notification and external controller requests.
+      ref.setAudioAttributes(AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(contentType).build(), false)
+    }
     val options = AudioLockScreenOptions(showSeekForward = spoken, showSeekBackward = spoken,
       showNextTrack = !spoken, showPreviousTrack = !spoken,
       seekForwardIntervalSeconds = cadenceControls.skipForwardSeconds,

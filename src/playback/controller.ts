@@ -96,7 +96,7 @@ function copyAndValidate(items: readonly MediaQueueItem[], now: number): MediaQu
     try {
       const url = new URL(item.source.uri);
       if (item.artworkAlbumId && !assetId.test(item.artworkAlbumId)) throw new PlaybackCommandError('invalid_source');
-      if (item.artworkRef && (!['tracks', 'albums', 'podcast-feeds', 'podcast-episodes'].includes(item.artworkRef.kind) ||
+      if (item.artworkRef && (!['tracks', 'albums', 'books', 'podcast-feeds', 'podcast-episodes'].includes(item.artworkRef.kind) ||
         !assetId.test(item.artworkRef.id))) throw new PlaybackCommandError('invalid_source');
       if (!item.id || !item.title || !['music', 'podcast', 'audiobook'].includes(item.mediaKind) ||
         item.durationKind !== undefined && !['exact', 'estimate'].includes(item.durationKind)) {

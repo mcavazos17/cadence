@@ -8,9 +8,12 @@ import { CarLibrary, type CarRow } from './library';
 import { carSpokenSelection } from './spoken-library';
 import { carSpoken, checkpointCarSpoken, conflictMessage } from './spoken-playback';
 import { phoneProgress } from './phone-controls';
+import { createCarArtwork } from './artwork-native';
+import { itemCovers } from './artwork';
 
-const bridge = requireNativeModule<{ reply(id: string, json: string): void; publish(state: string): boolean }>('CadenceAuto');
+const bridge = requireNativeModule<{ reply(id: string, json: string): void; publish(state: string): boolean; artworkKey(value: string): string }>('CadenceAuto');
 const library = new CarLibrary(session, downloads.snapshot);
+const artwork = createCarArtwork(value => bridge.artworkKey(value));
 let unsubscribe: (() => void) | undefined;
 let generation = 0;
 let lastCheckpoint = 0;
@@ -18,7 +21,8 @@ let syncing = false;
 
 function sessionSnapshot() {
   const s = playback.getSnapshot(), track = s.queue[s.index];
-  return { id: track?.id, title: track?.title, artist: track?.artist, album: track?.albumTitle,
+  return { id: track?.id, title: track?.mediaKind === 'audiobook' ? track.albumTitle || track.title : track?.title, artist: track?.artist, album: track?.albumTitle,
+    artKey: track && artwork.key(itemCovers(track)),
     duration: Math.round(s.durationSeconds * 1000), position: Math.round(s.positionSeconds * 1000),
     rate: s.controls?.rate, status: s.status, error: s.error?.message, next: s.index + 1 < s.queue.length,
     previous: s.index > 0 || s.positionSeconds > 0 };
@@ -51,10 +55,10 @@ async function browse(t: Task): Promise<CarRow[]> {
       if (reference.kind !== 'offline') await online();
       item = await resolveQueueReference(reference);
     }
-    return [{ id:'resume',title:item.title,subtitle:item.artist }];
+    return [{ id:'resume',title:item.mediaKind === 'audiobook' ? item.albumTitle || item.title : item.title,subtitle:item.artist,icon:'recent',covers:itemCovers(item) }];
   }
   if (t.value === 'queue') return playback.getSnapshot().queue.map((item,index) =>
-    ({id:'queue/' + index + '/' + encodeURIComponent(item.id), title:item.title, subtitle:item.artist}));
+    ({id:'queue/' + index + '/' + encodeURIComponent(item.id), title:item.title, subtitle:item.artist,icon:'queue',covers:itemCovers(item)}));
   if (t.value !== 'root' && !/^downloads(?:\?|$)/.test(t.value)) await online();
   return library.browse(t.value);
 }
@@ -100,9 +104,10 @@ async function transport(t: Task) {
     if (!id.trim() && playback.getSnapshot().queue.length) { if (resume && current()) await playback.play(); return; }
     await online();
     const results = await library.search(id);
-    const songs = results.filter(item => !item.browse);
-    const match = songs.find(item => item.title.toLowerCase() === id.trim().toLowerCase()) ?? songs[0];
-    if (!match) throw new Error('No matching songs in your library.');
+    const exact = results.find(item => item.title.toLowerCase() === id.trim().toLowerCase());
+    const choices = exact?.browse && /^(feed|show)\//.test(exact.id) ? await library.browse(exact.id) : results;
+    const match = exact && !exact.browse ? exact : choices.find(item => !item.browse);
+    if (!match) throw new Error('No matching audio in your library.');
     id = match.id;
   }
   if (id.startsWith('queue/')) {
@@ -145,6 +150,11 @@ async function transport(t: Task) {
 /** Android can wake the shared React runtime without launching the phone Activity. */
 export async function carTask(task: Task) {
   try {
+    if (task.action === 'artwork') {
+      const fileUri = await artwork.file(task.value);
+      bridge.reply(task.request, JSON.stringify({ok:true, fileUri}));
+      return;
+    }
     unsubscribe ??= playback.subscribe(publish);
     if (task.action === 'attach') {
       bridge.reply(task.request, JSON.stringify({ ok:true, snapshot:sessionSnapshot() }));
@@ -153,9 +163,9 @@ export async function carTask(task: Task) {
     publish();
     const items = task.action === 'browse' || task.action === 'search' ? await browse(task) : undefined;
     if (!items) await transport(task);
-    bridge.reply(task.request, JSON.stringify({ ok:true, items }));
+    bridge.reply(task.request, JSON.stringify({ ok:true, items: items?.map(({covers,...row}) => ({...row,artKey:artwork.key(covers)})) }));
   } catch (error) {
-    const message = error instanceof Error && /^(Pair Cadence|No matching songs|Review the saved|Open this book)/.test(error.message)
+    const message = error instanceof Error && /^(Pair Cadence|No matching audio|Review the saved|Open this book)/.test(error.message)
       ? error.message : 'Cadence could not load this music. Check your connection on the phone.';
     bridge.reply(task.request, JSON.stringify({ ok:false, message }));
   }

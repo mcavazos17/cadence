@@ -535,7 +535,9 @@ export class SessionClient {
     for (let offset = 0; offset < parts.length; offset += 4) {
       const batch = await Promise.all(parts.slice(offset, offset + 4).map(part => {
         const item: QueueItem = { id: part.id, title: part.title, artist: part.author || selection.collectionAuthor,
-          albumTitle: collectionTitle, durationSeconds: part.durationSeconds, mediaKind };
+          albumTitle: collectionTitle, durationSeconds: part.durationSeconds, mediaKind,
+          ...(mediaKind === 'audiobook' && selection.entity?.kind === 'books' && idPattern.test(selection.entity.id)
+            ? { artworkRef: { kind: 'books', id: selection.entity.id } as const } : {}) };
         if (part.kind === 'episode') return this.queuePodcastEpisode(item);
         if (part.trackId === undefined) return this.queueAsset(item, part.id);
         if (!part.trackId || !idPattern.test(part.trackId)) throw new SessionError('invalid_response');

@@ -12,6 +12,7 @@ function sources(value) {
 }
 const bundled = sources(map);
 const required = [
+  'src/car/artwork.ts', 'src/car/artwork-native.ts',
   'src/ui/LoadingSkeleton.tsx',
   'index.js', 'src/car/driver.ts', 'src/car/library.ts', 'src/car/spoken-library.ts', 'src/car/spoken-playback.ts',
   'src/car/phone-controls.ts', 'src/cast/driver.ts', 'src/cast/native.ts', 'src/cast/download-sources.ts',
