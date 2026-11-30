@@ -16,6 +16,14 @@ let generation = 0;
 let lastCheckpoint = 0;
 let syncing = false;
 
+function sessionSnapshot() {
+  const s = playback.getSnapshot(), track = s.queue[s.index];
+  return { id: track?.id, title: track?.title, artist: track?.artist, album: track?.albumTitle,
+    duration: Math.round(s.durationSeconds * 1000), position: Math.round(s.positionSeconds * 1000),
+    rate: s.controls?.rate, status: s.status, error: s.error?.message, next: s.index + 1 < s.queue.length,
+    previous: s.index > 0 || s.positionSeconds > 0 };
+}
+
 function publish() {
   const s = playback.getSnapshot(), track = s.queue[s.index];
   if (track && track.mediaKind !== 'music' && s.status === 'playing' && !phoneProgress() && !syncing && Date.now()-lastCheckpoint>=15000) {
@@ -24,10 +32,7 @@ function publish() {
       if (error instanceof Error && error.message===conflictMessage) bridge.publish(JSON.stringify({status:'error',error:conflictMessage}));
     }).finally(()=>{syncing=false;});
   }
-  const connected = bridge.publish(JSON.stringify({ id: track?.id, title: track?.title, artist: track?.artist, album: track?.albumTitle,
-    duration: Math.round(s.durationSeconds * 1000), position: Math.round(s.positionSeconds * 1000),
-    rate: s.controls?.rate, status: s.status, error: s.error?.message, next: s.index + 1 < s.queue.length,
-    previous: s.index > 0 || s.positionSeconds > 0 }));
+  const connected = bridge.publish(JSON.stringify(sessionSnapshot()));
   if (!connected) { unsubscribe?.(); unsubscribe = undefined; }
 }
 async function online() {
@@ -141,6 +146,10 @@ async function transport(t: Task) {
 export async function carTask(task: Task) {
   try {
     unsubscribe ??= playback.subscribe(publish);
+    if (task.action === 'attach') {
+      bridge.reply(task.request, JSON.stringify({ ok:true, snapshot:sessionSnapshot() }));
+      return;
+    }
     publish();
     const items = task.action === 'browse' || task.action === 'search' ? await browse(task) : undefined;
     if (!items) await transport(task);

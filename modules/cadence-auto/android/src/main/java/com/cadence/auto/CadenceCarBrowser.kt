@@ -35,6 +35,7 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     override fun onReactContextInitialized(context: ReactContext) { dispatch(context) }
   }
   private var metadataKey: String? = null
+  private var attaching = false
 
   companion object {
     @Volatile internal var bound: CadenceCarBrowser? = null
@@ -63,8 +64,6 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     packageManager.getLaunchIntentForPackage(packageName)?.let {
       controls.setSessionActivity(PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     }
-    sessionToken = controls.sessionToken
-    publish("{}")
     host?.addReactInstanceEventListener(ready)
   }
 
@@ -79,6 +78,22 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
     val principal = MediaSessionManager.RemoteUserInfo(clientPackageName, -1, clientUid)
     val trustedAuto = clientPackageName == AUTO && packageManager.checkSignatures(AUTO, GMS) == PackageManager.SIGNATURE_MATCH
     if (clientUid != Process.myUid() && !trustedAuto && !MediaSessionManager.getSessionManager(this).isTrustedForMediaControl(principal)) return null
+    // A host may open its transport UI without ever subscribing to a folder.
+    // MediaBrowserService holds onConnected until the first session token is set.
+    if (!attaching) {
+      attaching = true
+      request("attach", "") { response ->
+        if (bound === this) {
+          attaching = false
+          val snapshot = response?.optJSONObject("snapshot")
+          if (snapshot != null) publish(snapshot.toString())
+          if (sessionToken == null) {
+            if (snapshot == null) publish(JSONObject().put("status", "error").put("error", "Open Cadence on your phone to reconnect.").toString())
+            sessionToken = controls.sessionToken
+          }
+        }
+      }
+    }
     val extras = Bundle().apply { putBoolean("android.media.browse.SEARCH_SUPPORTED", true) }
     val root = when {
       rootHints?.getBoolean(BrowserRoot.EXTRA_RECENT) == true -> "recent"
@@ -160,7 +175,7 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
       "paused" -> PlaybackStateCompat.STATE_PAUSED
       "loading", "buffering" -> PlaybackStateCompat.STATE_BUFFERING
       "error" -> PlaybackStateCompat.STATE_ERROR
-      else -> PlaybackStateCompat.STATE_NONE
+      else -> PlaybackStateCompat.STATE_STOPPED
     }
     var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
       PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or PlaybackStateCompat.ACTION_PREPARE_FROM_MEDIA_ID or PlaybackStateCompat.ACTION_PREPARE_FROM_SEARCH
@@ -185,12 +200,12 @@ class CadenceCarBrowser : MediaBrowserServiceCompat() {
   }
 
   override fun onDestroy() {
+    bound = null
     host?.removeReactInstanceEventListener(ready)
     val requests = pending.values.toList()
     pending.clear()
     requests.forEach { it.done(null) }
     main.removeCallbacksAndMessages(null)
-    bound = null
     controls.release()
     super.onDestroy()
   }

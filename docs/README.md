@@ -1,5 +1,9 @@
 # Cadence mobile: implementation handoff
 
+**Android build 45.** When a car connects during phone playback, the media browser sends the current title, playback position and available controls before delivering its first session token. A controller can open Now Playing without first requesting a library folder. Connecting leaves the current song playing.
+
+**Installing a Drive build for Android Auto.** On the phone, search Settings for **Android Auto**. At the bottom, tap **Version** to expand it, tap **Version and permission info** ten times, and accept the developer prompt. Open **⋮ → Developer settings → Unknown sources** and enable it. Return to **Customize launcher** and make sure Cadence is selected. Reconnect the parked car and open Cadence from the car launcher once. Use Android Auto's dashboard to see media beside Maps. [Sideloaded media apps](https://developer.android.com/training/cars/testing#unknown-sources) · [Dashboard and quick controls](https://support.google.com/androidauto/answer/6348063)
+
 **Android build 44.** Open the full player and tap **Cast to a speaker** to choose a Google Cast speaker or speaker group on the same Wi-Fi network. The receiver needs HTTPS access to the paired Cadence server. Its stream URL grants access to the selected audio and expires when the phone stops the Cast queue. Android Auto uses the phone's paired library and playback session. Pair Cadence on the phone before opening it from the car's media launcher.
 
 Music has an animated seek bar in the mini-player and full player. The animation pauses with the song and follows the reduced-motion preference. **More** now opens Appearance, Playback, and Server connection directly. Sheets fit short forms, cap long lists at 85% of the available height, and dismiss when a downward pull starts at the top.
