@@ -22,7 +22,7 @@ function fixture(capabilities: string[] = []) {
   };
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    './GlassSheet': { GlassSheet: 'GlassSheet' }, './Motion': { MotionPressable: 'MotionPressable' },
+    './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' }, './Motion': { MotionPressable: 'MotionPressable' },
     'react-native': { Platform: { OS: 'android' }, ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'ScrollView', 'TextInput', 'View'].map(n => [n, n])), StyleSheet: { create: (v: any) => v, hairlineWidth: 1 } },
     './components': Object.fromEntries(['ActionButton', 'IconButton', 'Label', 'Notice', 'Title'].map(n => [n, n])),
     '../podcasts/starter-directory': { defaultPodcast, starterPodcasts }, '../podcasts/covers': { starterCovers: {} }, './DirectoryCover': { DirectoryCover: 'DirectoryCover' },

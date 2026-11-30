@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { GlassSheet } from './GlassSheet';
+import { ActivityIndicator, BackHandler, FlatList, StyleSheet, TextInput, View } from 'react-native';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { SheetConfirmation } from './SheetConfirmation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { movePlaylistEntry, resolveMusicEntries, type MusicCollectionsApi, type Playlist, type PlaylistEdit, type PlaylistSummary, type ResolvedMusicEntry } from '../session/collections';
@@ -138,14 +138,14 @@ export function SavedMusic({ api, addTrackId, onBack, onImports, embedded }: { a
         </View>} /></MotionScene>
     </>}
     <GlassSheet visible={!!nameMode} accessibilityLabel="Dismiss playlist editor" dismissDisabled={busy} onRequestClose={() => setNameMode(undefined)}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dialog}>
+      <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dialog}>
         <Title style={styles.emptyTitle}>{nameMode === 'create' ? 'Create playlist' : 'Rename playlist'}</Title>
         <TextInput value={name} onChangeText={setName} maxLength={128} accessibilityLabel="Playlist name" placeholder="Playlist name"
           placeholderTextColor={colors.secondary} selectionColor={colors.accent} style={[styles.input, { color: colors.text, borderColor: colors.border }]} returnKeyType="done" onSubmitEditing={submitName} />
         <ActionButton label="Save playlist" busy={busy} disabled={!name.trim()} onPress={submitName} />
         <ActionButton label="Cancel" secondary disabled={busy} onPress={() => setNameMode(undefined)} />
         {error ? <Notice error message={error} /> : null}
-      </ScrollView>
+      </SheetScrollView>
     </GlassSheet>
     <SheetConfirmation visible={!!deleteTarget && deleteTarget.id === playlistId} title="Delete this playlist?"
       message="The songs stay in your library." confirmLabel="Delete playlist" destructive onCancel={() => setDeleteTarget(undefined)}

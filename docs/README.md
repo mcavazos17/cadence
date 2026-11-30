@@ -1,5 +1,11 @@
 # Cadence mobile: implementation handoff
 
+**Android build 44.** Open the full player and tap **Cast to a speaker** to choose a Google Cast speaker or speaker group on the same Wi-Fi network. The receiver needs HTTPS access to the paired Cadence server. Its stream URL grants access to the selected audio and expires when the phone stops the Cast queue. Android Auto uses the phone's paired library and playback session. Pair Cadence on the phone before opening it from the car's media launcher.
+
+Music has an animated seek bar in the mini-player and full player. The animation pauses with the song and follows the reduced-motion preference. **More** now opens Appearance, Playback, and Server connection directly. Sheets fit short forms, cap long lists at 85% of the available height, and dismiss when a downward pull starts at the top.
+
+For a sideloaded APK, enable **Unknown sources** in Android Auto's own developer settings so the car can list Cadence. [Google's Android Auto testing instructions](https://developer.android.com/training/cars/testing#unknown-sources)
+
 **November 23, Android build 31.** If Android evicts the album cover cache while the grid is open, Cadence recreates it for the same account and displays new artwork as the server supplies it. The Android fixture stayed on the same grid while the cache disappeared before an artwork retry and again between the image write and its final rename. The cover appeared without a refresh, and its detail screen showed the matching credit.
 
 The signed ARM64/x86_64 v31 APK has SHA-256 `824640f9c540fe5338b5430836f36ec6f0d5b710f3bba32b65a3686792949705`. The pinned v2/v3 signatures verified. The embedded Hermes bytecode matched Gradle and all 91 checked source files matched the Metro source map. TypeScript, 328 application tests, five audio patch tests and 20 Expo Doctor checks passed.

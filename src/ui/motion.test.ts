@@ -64,12 +64,12 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
 function playerFixture(fontScale = 1) {
   const colors = palettes.cyberpunk.colors;
   return load('./Player.tsx', {
-    '../playback': {},
+    '../playback': {}, './SongRail': { SongRail: 'SongRail' }, '../cast/CastOutputButton': { CastOutputButton: 'CastOutputButton' },
     react: { memo: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useState: (value: unknown) => [value, () => {}] },
     'react-native': { Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale}), StyleSheet: { create: (value: unknown) => value }, View: 'View' },
     '@react-native-community/slider': { __esModule: true, default: 'NativeSlider' },
     './theme': { useCadenceTheme: () => ({ colors, appearance: 'dark' }) },
-    './GlassSheet': { GlassSheet: 'GlassSheet' }, './glass': { glassMaterial: () => ({}) },
+    './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView', SheetFlatList: 'FlatList' }, './glass': { glassMaterial: () => ({}) },
     './components': {durationLabel: String}, './Icons': {}, './Motion': {}, './PlaybackOptions': {},
     '../playback/controls': {DEFAULT_CONTROLS: {skipForwardSeconds: 30, skipBackwardSeconds: 15}}, './Bookmarks': {}, './ListeningNotes': {}, './SourceFacts': {}, '../listening/book-timeline': {bookTimeline},
   });
@@ -104,8 +104,8 @@ test('a shuffled queue remains navigable at the final catalog index', () => {
   assert.equal(findElement(panel, node => node.props.item?.id === '0').props.index, 0);
 });
 
-test('the Android player keeps an opaque rail behind the native accessible seek control', () => {
-  const colors = palettes.cyberpunk.colors, player = playerFixture();
+test('the animated song rail follows playback while the native slider owns seeking and accessibility', () => {
+  const player = playerFixture();
   let queueOpened = false;
   const panel = player.PlayerPanel({ commands: {}, onQueue: () => { queueOpened = true; }, onCredit: () => {}, snapshot: {
     status: 'playing', index: 0, positionSeconds: 5, durationSeconds: 60,
@@ -125,9 +125,10 @@ test('the Android player keeps an opaque rail behind the native accessible seek 
   const seek = findControl('Playback position');
   assert.ok(seek);
   const [rail, native] = seek.type(seek.props).props.children;
-  assert.equal(rail.props.pointerEvents, 'none');
-  assert.equal(rail.props.importantForAccessibility, 'no');
-  assert.equal(rail.props.style[1].backgroundColor, colors.secondary);
+  assert.equal(rail.type, 'SongRail');
+  assert.equal(rail.props.running, true);
+  assert.equal(rail.props.seconds, 5);
+  assert.equal(rail.props.duration, 60);
   assert.equal(native.type, 'NativeSlider');
   assert.equal(native.props.maximumTrackTintColor, 'transparent');
   assert.equal(native.props.accessibilityValue.now, 5);

@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <queries>
+    <package android:name="com.google.android.projection.gearhead"/>
+    <package android:name="com.google.android.gms"/>
+  </queries>
+  <application>
+    <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/cadence_automotive_app"/>
+    <service android:name="com.cadence.auto.CadenceCarBrowser" android:exported="true">
+      <intent-filter><action android:name="android.media.browse.MediaBrowserService"/></intent-filter>
+    </service>
+  </application>
+</manifest>

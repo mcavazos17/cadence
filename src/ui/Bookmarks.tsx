@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, StyleSheet, TextInput, View } from 'react-native';
-import { GlassSheet } from './GlassSheet';
+import { StyleSheet, TextInput, View } from 'react-native';
+import { GlassSheet, SheetFlatList } from './GlassSheet';
 import { uuid } from 'expo';
 import { session } from '../session/native';
 import { SessionError } from '../session/client';
@@ -53,7 +53,7 @@ export function Bookmarks({ context }: { context: BookmarkContext }) {
   }
   return <><ActionButton secondary label="Bookmarks" onPress={() => { setOpen(true); void load(); }} />
     <GlassSheet visible={open} accessibilityLabel="Dismiss bookmarks" onRequestClose={() => setOpen(false)}>
-      <FlatList data={items} keyExtractor={item => item.id} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled"
+      <SheetFlatList data={items} keyExtractor={item => item.id} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled"
         ListHeaderComponent={<View style={styles.form}>
       <View style={styles.header}><Title>Bookmarks</Title><IconButton name="close" label="Close bookmarks" onPress={() => setOpen(false)} /></View>
       <Label tone="secondary">{editing ? 'Rename bookmark' : `Save this position · ${durationLabel(context.positionMs / 1000)}`}</Label>

@@ -1,6 +1,6 @@
-import { ScrollView, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { ActionButton, Label, Title } from './components';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { MotionPressable } from './Motion';
 import { useCadenceTheme } from './theme';
 
@@ -18,7 +18,7 @@ interface Props {
 export function SheetConfirmation({ visible, title, message, confirmLabel, cancelLabel = 'Cancel', destructive, onConfirm, onCancel }: Props) {
   const { colors } = useCadenceTheme();
   return <GlassSheet visible={visible} accessibilityLabel={cancelLabel} onRequestClose={onCancel}>
-    <ScrollView contentContainerStyle={styles.content}>
+    <SheetScrollView contentContainerStyle={styles.content}>
       <Title>{title}</Title>
       <Label tone="secondary" style={styles.message}>{message}</Label>
       {destructive
@@ -28,7 +28,7 @@ export function SheetConfirmation({ visible, title, message, confirmLabel, cance
           </MotionPressable>
         : <ActionButton label={confirmLabel} onPress={onConfirm} />}
       <ActionButton secondary label={cancelLabel} onPress={onCancel} />
-    </ScrollView>
+    </SheetScrollView>
   </GlassSheet>;
 }
 

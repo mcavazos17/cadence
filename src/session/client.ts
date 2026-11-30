@@ -609,6 +609,31 @@ export class SessionClient {
     this.check(context.generation);
     return value;
   }
+  async createCastQueue(sources: readonly string[]) {
+    const origin = this.origin;
+    if (!origin || sources.length < 1 || sources.length > 100) throw new SessionError('invalid_response');
+    const items = sources.map(source => {
+      const url = new URL(source);
+      const path = url.pathname.match(/^\/api\/mobile\/v1\/tracks\/([^/]+)\/stream$/);
+      const asset = url.searchParams.get('asset');
+      if (url.origin !== origin || url.username || url.password || url.hash || !path || !uuid(path[1]) ||
+        [...url.searchParams.keys()].some(key => key !== 'asset') || (asset !== null && !uuid(asset))) throw new SessionError('invalid_response');
+      return path[1] + (asset ? '/' + asset : '');
+    });
+    const response = await this.accountRequest('cast-streams', '/cast/queues', { method: 'POST', body: JSON.stringify(items) });
+    const result = response as { id?: unknown; items?: { ticket?: unknown; contentType?: unknown }[] } | null;
+    if (!result || !uuid(result.id) || !Array.isArray(result.items) || result.items.length !== items.length)
+      throw new SessionError('invalid_response');
+    return { id: result.id, items: result.items.map(item => {
+      if (typeof item?.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(item.ticket) ||
+        typeof item.contentType !== 'string' || !/^audio\/[a-z0-9.+-]+$/i.test(item.contentType)) throw new SessionError('invalid_response');
+      return { url: origin + '/api/mobile/v1/cast/audio/' + item.ticket, contentType: item.contentType };
+    }) };
+  }
+  async stopCastQueue(id: string) {
+    if (!uuid(id)) throw new SessionError('invalid_response');
+    await this.accountRequest('cast-streams', '/cast/queues/' + id, { method: 'DELETE' });
+  }
   async resolveSharedMusic(url: string) {
     const v = await this.accountRequest('music-requests', '/music-requests/shared/resolve', { method: 'POST', body: JSON.stringify({ url }) });
     const raw = v as Record<string, unknown> | null;

@@ -1,6 +1,6 @@
 import { ThemePicker } from './ThemePicker';
 import { SharedMusic } from './SharedMusic';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { CadenceTabBar } from './CadenceTabBar';
 import { SheetConfirmation } from './SheetConfirmation';
 import { youtubeVideoId, youtubeWatchUrl } from '../music-requests/youtube';
@@ -17,6 +17,7 @@ import { CadenceMark, Icon, type IconName } from './Icons';
 import { MotionScene, MotionPressable } from './Motion';
 import { LiveMiniPlayer, PlayerModal, type PlayerCommands } from './Player';
 import { type ThemePreference, useCadenceTheme } from './theme';
+import { palettes } from './palettes';
 import { mediaRailWidth } from './layout';
 import { LibraryBrowser, type LibraryBrowserNavigation } from './LibraryBrowser';
 import { SpokenBrowser, type SpokenBrowserActions } from './SpokenBrowser';
@@ -26,7 +27,7 @@ import { HomePane, mediaSections as destinations, type LibraryKind } from './Hom
 
 import { PlaybackOptions } from './PlaybackOptions';
 
-type SettingsCategory = 'Appearance' | 'Playback' | 'Downloads' | 'Server connection';
+type SettingsCategory = 'Appearance' | 'Server connection';
 export type ToolPage = 'downloads' | 'saved' | 'liked' | 'weekly' | 'imports';
 type ActionResult = void | Promise<void>;
 
@@ -112,10 +113,10 @@ export function ProofScreen(props: ProofScreenProps) {
     else props.onDiscovery?.();
   };
   const closeTool = () => setTools(previous => previous.slice(0, -1));
-  const [section, setSection] = useState<'home' | 'search' | 'library' | 'more' | 'settings'>('home');
+  const [section, setSection] = useState<'home' | 'search' | 'library' | 'more'>('home');
   const [category, setCategory] = useState<SettingsCategory>();
   const previousSection = useRef<'home' | 'search' | 'library'>('home');
-  const inMore = section === 'more' || section === 'settings';
+  const inMore = section === 'more';
   const [musicPage, setMusicPage] = useState<'home'|'library'|'search'>('home');
   const [libraryKind, setLibraryKind] = useState<LibraryKind>('music');
   const [spokenDetails, setSpokenDetails] = useState({ books: false, podcasts: false });
@@ -198,14 +199,10 @@ export function ProofScreen(props: ProofScreenProps) {
       setLibraryKind('music'); setSearchSection(requests ? 'requests' : 'discover'); setSection('search');
     }
   };
-  const openSettings = () => {
-    setCategory(undefined); setTools([]); setSection('settings');
-  };
   const back = () => {
     if (tool) { closeTool(); return true; }
-    if (section === 'settings') {
-      if (category && !expanded) setCategory(undefined);
-      else setSection('more');
+    if (inMore && category) {
+      setCategory(undefined);
       return true;
     }
     if (inMore) { setDirection(-1); setSection(previousSection.current); return true; }
@@ -272,10 +269,10 @@ export function ProofScreen(props: ProofScreenProps) {
     <View style={styles.appBody}>
       <View style={styles.singlePane}>
         {!tool && <View style={[styles.brandBar, { borderBottomColor: colors.border }]}>
-          <View style={styles.brand}>{(section === 'settings' || (!inMore && libraryKind === 'music' && section !== 'home')) && !tool
-            ? <IconButton name="back" label={section === 'settings' ? 'Back' : artistDetail ? 'Back in your library' : 'Back to music or library'} onPress={back} />
+          <View style={styles.brand}>{((inMore && category) || (!inMore && libraryKind === 'music' && section !== 'home')) && !tool
+            ? <IconButton name="back" label={inMore ? 'Back to More' : artistDetail ? 'Back in your library' : 'Back to music or library'} onPress={back} />
             : <CadenceMark size={26} />}
-            <Label numberOfLines={1} style={styles.brandName}>{inMore ? 'More' : artistDetail ? 'Artist' : destinations.find(item => item.kind === libraryKind)?.label}</Label></View>
+            <Label numberOfLines={1} style={styles.brandName}>{inMore ? category ?? 'More' : artistDetail ? 'Artist' : destinations.find(item => item.kind === libraryKind)?.label}</Label></View>
           {!inMore && <IconButton name="search" label={`Search ${destinations.find(item => item.kind === libraryKind)?.label}`} onPress={() => search()} />}
         </View>}
         {actionError ? <View style={styles.banner}><Notice error message={actionError} /></View> : null}
@@ -284,7 +281,7 @@ export function ProofScreen(props: ProofScreenProps) {
         {props.listening?.conflict ? <View style={styles.banner}><Notice message="A saved listening state needs your review." action={() => setConflictExpanded(value => !value)} actionLabel={conflictExpanded ? 'Close listening review' : 'Review listening position'} />{conflictExpanded ? <View style={styles.conflictDetails}><Label tone="secondary">Choose which saved state to keep. Playback controls remain available.</Label><Label>This device: {props.listening.conflict.local}</Label><Label>Server: {props.listening.conflict.remote}</Label><ActionButton label="Use server position" onPress={() => void run(props.listening!.conflict!.useRemote)} /><ActionButton secondary label="Keep this device’s position" onPress={() => void run(props.listening!.conflict!.keepLocal)} /></View> : null}</View> : null}
         {playbackMessage ? <View style={styles.banner}><Notice error message={playbackMessage}
           action={playbackRecoveryLabel ? refresh : undefined} actionLabel={playbackRecoveryLabel} /></View> : null}
-        {props.connection.phase !== 'connected' && section !== 'settings' ? <View style={styles.banner}><Notice message={props.connection.message || 'Can’t reach your server. Your library stays here while you reconnect.'} action={refresh} actionLabel="Try again" /></View> : null}
+        {props.connection.phase !== 'connected' && !(inMore && category === 'Server connection') ? <View style={styles.banner}><Notice message={props.connection.message || 'Can’t reach your server. Your library stays here while you reconnect.'} action={refresh} actionLabel="Try again" /></View> : null}
         <View style={[styles.page, !!tool && styles.hidden]}><MotionScene variant="media" direction={direction} style={styles.page} destination={tab}>
         <LibraryPanel visible={section === 'home' && !tool}><HomePane recentSongs={props.catalog.recentSongs} onPlayRecentSong={props.catalog.onPlayRecentSong ? id => void run(() => props.catalog.onPlayRecentSong!(id)) : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.loading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? album => { setSection('library'); setLibraryKind('music'); setVisited(value => ({ ...value, library: true })); void run(() => props.browser!.onBrowse({ kind: 'albumTracks', id: album.id }, album.title)); } : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
         <View style={[styles.page, section !== 'library' && section !== 'search' && styles.hidden]}>
@@ -293,13 +290,22 @@ export function ProofScreen(props: ProofScreenProps) {
             : <LibraryPane catalog={props.catalog} currentId={current?.id} playing={props.playback.snapshot.status === 'playing'} onPlay={playTrack} onRefresh={refresh} onLoadMore={more} />}</LibraryPanel>
           {(['books', 'podcasts'] as const).map(kind => visited[kind] ? <View key={kind} style={[styles.page, libraryKind !== kind && styles.hidden]}>{props.spoken ? <SpokenBrowser kind={kind} onExitRequests={exitBookRequests} onDetailChange={onSpokenDetail} active={focused && !tool && section === 'library' && libraryKind === kind} searchSignal={signals[kind]} requestsSignal={kind === 'books' ? signals.requests : undefined} actions={{ ...props.spoken, openDownloads: props.downloads && (() => openTool('downloads')), checkServer: refresh }} /> : <View style={styles.banner}><Notice message={`${kind === 'books' ? 'Audiobooks' : 'Podcasts'} need an updated Cadence Server. Your existing music library remains available.`} action={refresh} actionLabel="Check server again" />{props.downloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={props.downloads.open} /> : null}</View>}</View> : null)}
         </View>
-        {section === 'more' && <ScrollView contentContainerStyle={styles.moreContent}>
-          <MenuRow label="Settings" detail="Appearance, playback and server connection" icon="settings" onPress={openSettings} />
-          <MenuRow label="Requests" detail={libraryKind === 'books' ? 'Audiobook request activity' : 'Music request activity'} icon="queue" onPress={() => search(true)} />
-          {props.browser?.musicRequests?.enabled && <MenuRow label="Import from YouTube" detail="Add a song from a video link" icon="play" onPress={() => setVideoLink('')} />}
-          {props.downloads && <MenuRow label="Downloads" detail="Offline media and transfers" icon="download" onPress={() => openTool('downloads')} />}
+        {inMore && !category && <ScrollView contentContainerStyle={[styles.moreContent, expanded && styles.moreWide]}>
+          <View style={styles.moreGroup}>
+            <Label accessibilityRole="header" style={styles.moreHeading}>Your library</Label>
+            {props.downloads && <MenuRow label="Downloads" icon="download" onPress={() => openTool('downloads')} />}
+            <MenuRow label="Requests" detail={libraryKind === 'books' ? 'Audiobooks' : 'Music'} icon="queue" onPress={() => search(true)} />
+            {props.browser?.musicRequests?.enabled && <MenuRow label="Import from YouTube" icon="play" onPress={() => setVideoLink('')} />}
+          </View>
+          <View style={styles.moreGroup}>
+            <Label accessibilityRole="header" style={styles.moreHeading}>Preferences</Label>
+            <MenuRow label="Appearance" detail={props.themePreference === 'system' ? 'Follow device' : palettes[props.themePreference].name} icon="grid" onPress={() => setCategory('Appearance')} />
+            <PlaybackOptions snapshot={props.playback.snapshot} commands={commands} trigger={open =>
+              <MenuRow label="Playback" detail="Speed, timer and controls" icon="settings" onPress={open} />} />
+            <MenuRow label="Server connection" detail={props.connection.serverLabel || (props.connection.phase === 'connected' ? 'Connected' : 'Offline')} icon="server" onPress={() => setCategory('Server connection')} />
+          </View>
         </ScrollView>}
-        {section === 'settings' ? <SettingsPane category={category} setCategory={setCategory} connection={props.connection} preference={props.themePreference} onPreferenceChange={value => void run(() => props.onThemePreferenceChange(value))} onDisconnect={() => void run(props.onDisconnect)} onDownloads={props.downloads && (() => openTool('downloads'))} expanded={expanded} playback={{snapshot: props.playback.snapshot, commands}} /> : null}
+        {inMore && category && <SettingsPane category={category} connection={props.connection} preference={props.themePreference} onPreferenceChange={value => void run(() => props.onThemePreferenceChange(value))} onDisconnect={() => void run(props.onDisconnect)} />}
         </MotionScene></View>
         {tool && props.renderTool ? <MotionScene destination={tool.page} variant="push" animateOnMount style={styles.page}>{props.renderTool(tool.page, closeTool, openTool, tool.trackId)}</MotionScene> : null}
       </View>
@@ -311,7 +317,7 @@ export function ProofScreen(props: ProofScreenProps) {
     </View> : <LiveMiniPlayer expanded={expanded} commands={commands} onExpand={() => setPlayerOpen(true)} />}
     <CadenceTabBar value={tab} onChange={changeMedia} />
     <GlassSheet visible={videoLink !== undefined} onRequestClose={closeImport} accessibilityLabel="Dismiss YouTube link entry">
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pasteContent}>
+      <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pasteContent}>
             <View style={styles.menuTitle}><Title>Import from YouTube</Title><IconButton name="close" label="Close import" onPress={closeImport} /></View>
             <TextInput accessibilityLabel="YouTube video link" placeholder="Paste a YouTube video link" value={videoLink}
               placeholderTextColor={colors.secondary} autoFocus autoCorrect={false} autoCapitalize="none" keyboardType="url"
@@ -319,7 +325,7 @@ export function ProofScreen(props: ProofScreenProps) {
               style={[styles.input, { color: colors.text, borderColor: colors.border }]} />
             {!!videoLink?.trim() && !pastedVideo && <Label tone="secondary">Use a link to a single YouTube video.</Label>}
             <ActionButton label="Preview video" disabled={!pastedVideo} onPress={reviewLink} />
-        </ScrollView>
+        </SheetScrollView>
     </GlassSheet>
     <PlayerModal onSave={props.savedMusic && (id => { setPlayerOpen(false); openTool('saved', id); })} onDownload={props.downloads?.available ? id => void run(() => props.downloads!.enqueue(id)) : undefined} onCredit={openCredit} visible={playerOpen} onClose={() => setPlayerOpen(false)} snapshot={props.playback.snapshot} commands={commands} book={props.listening?.book} chapter={props.listening?.chapter} bookmarks={props.listening?.bookmarks} onMarkComplete={props.listening?.markComplete ? () => run(props.listening!.markComplete!) : undefined} />
   </SafeAreaView>;
@@ -425,38 +431,25 @@ function LibrarySkeleton() {
   </View>;
 }
 
-function SettingsPane({ category, setCategory, connection, preference, onPreferenceChange, onDisconnect, onDownloads, playback, expanded }: {
-  category?: SettingsCategory; setCategory: (category?: SettingsCategory) => void;
-  expanded: boolean; playback: ProofScreenProps['playback'];
+function SettingsPane({ category, connection, preference, onPreferenceChange, onDisconnect }: {
+  category: SettingsCategory;
   connection: ProofScreenProps['connection']; preference: ThemePreference;
-  onPreferenceChange: (value: ThemePreference) => void; onDisconnect: () => void; onDownloads?: () => void;
+  onPreferenceChange: (value: ThemePreference) => void; onDisconnect: () => void;
 }) {
   const { colors } = useCadenceTheme();
   let origin = '';
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   try { origin = connection.serverUrl ? new URL(connection.serverUrl).origin : ''; } catch { /* Never expose raw malformed/credential-bearing input. */ }
-  const selected = category ?? (expanded ? 'Appearance' : undefined);
-  const choices = (['Appearance', 'Playback', 'Downloads', 'Server connection'] as const).filter(item => item !== 'Downloads' || onDownloads);
-  const icons = { Appearance: 'grid', Playback: 'play', Downloads: 'download', 'Server connection': 'server' } as const;
-  return <View style={[styles.page, expanded && {flexDirection: 'row'}]}>
-    {(!selected || expanded) && <ScrollView style={expanded ? { maxWidth: 205, flex: 1 } : styles.page} contentContainerStyle={styles.settings}>
-      <Title>Settings</Title>
-      {choices.map(choice => <MenuRow key={choice} selected={expanded && selected === choice} label={choice} icon={icons[choice]} onPress={() => setCategory(choice)} />)}
-    </ScrollView>}
-    {selected && <MotionScene variant="push" destination={selected} style={styles.page}><ScrollView contentContainerStyle={styles.settings}>
-    <View style={styles.menuTitle}><Title>{selected}</Title>{!expanded && <IconButton name="back" label="All settings" onPress={() => setCategory(undefined)} />}</View>
-    {selected === 'Appearance' && <ThemePicker preference={preference} onChange={onPreferenceChange} />}
-    {selected === 'Playback' && <PlaybackOptions snapshot={playback.snapshot} commands={playback.commands} />}
-    {selected === 'Downloads' && onDownloads && <ActionButton secondary icon="download" label="Manage Downloads" onPress={onDownloads} />}
-    {selected === 'Server connection' && <>
+  return <MotionScene variant="push" destination={category} animateOnMount style={styles.page}><ScrollView contentContainerStyle={styles.settings}>
+    {category === 'Appearance' && <ThemePicker preference={preference} onChange={onPreferenceChange} />}
+    {category === 'Server connection' && <>
     <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}><Icon name="server" color={colors.secondary} /><View style={styles.settingsCopy}><Label style={styles.settingsRowTitle}>{connection.serverLabel || 'Your server'}</Label>{origin ? <Label tone="secondary" style={styles.settingsRowDetail} selectable>{origin}</Label> : null}<Label tone="secondary" style={styles.settingsRowDetail}>{connection.phase === 'connected' ? 'Connected securely' : 'Connection interrupted'}</Label></View></View>
     <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}><Icon name="lock" color={colors.secondary} /><View style={styles.settingsCopy}><Label style={styles.settingsRowTitle}>This device</Label><Label tone="secondary" style={styles.settingsRowDetail}>{connection.deviceName || 'Approved listening device'}</Label></View></View>
     <ActionButton label="Sign out of this server" secondary onPress={() => setConfirmSignOut(true)} style={styles.signOut} />
     <SheetConfirmation visible={confirmSignOut} title="Sign out of this server?" message="Playback will stop. Downloads and this device’s saved connection will be removed."
       confirmLabel="Sign out" destructive onCancel={() => setConfirmSignOut(false)} onConfirm={() => { setConfirmSignOut(false); onDisconnect(); }} />
     </>}
-    </ScrollView></MotionScene>}
-  </View>;
+    </ScrollView></MotionScene>;
 }
 
 function MenuRow({ label, detail, icon, onPress, selected }: { label: string; detail?: string; icon: IconName; onPress: () => void; selected?: boolean }) {
@@ -470,8 +463,11 @@ const styles = StyleSheet.create({
   pasteContent: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 22, paddingTop: 16, paddingBottom: 24, gap: 8 },
   menuTitle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   menuRow: { minHeight: 54, flexDirection: 'row', gap: 14, alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
-  moreContent: { width: '100%', maxWidth: 650, alignSelf: 'center', paddingHorizontal: 22, paddingTop: 12, paddingBottom: 32 },
-  menuCopy: { flex: 1, minWidth: 0 }, moreCopy: { paddingVertical: 19, gap: 4 },
+  moreContent: { width: '100%', maxWidth: 860, alignSelf: 'center', paddingHorizontal: 22, paddingTop: 20, paddingBottom: 32, gap: 28 },
+  moreWide: { flexDirection: 'row', alignItems: 'flex-start', columnGap: 36 },
+  moreGroup: { flexGrow: 1, flexBasis: 'auto', minWidth: 0, flexShrink: 1 },
+  moreHeading: { fontSize: 19, lineHeight: 25, fontWeight: '700', marginBottom: 6 },
+  menuCopy: { flex: 1, minWidth: 0 }, moreCopy: { paddingVertical: 9, gap: 2 },
   rowDetail: { fontSize: 14, lineHeight: 20 },
   menuLabel: { fontWeight: '600' },
   page: { flex: 1, minHeight: 0 }, hidden: { display: 'none' }, libraryBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginBottom: 4 },

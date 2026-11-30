@@ -1,0 +1,1 @@
+-keep class com.cadence.cast.CadenceCastOptions { public <init>(); }

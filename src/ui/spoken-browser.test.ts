@@ -32,7 +32,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const native = Object.fromEntries(['ActivityIndicator', 'FlatList', 'Modal', 'Pressable', 'ScrollView', 'View'].map(name => [name, name]));
   const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    './GlassSheet': { GlassSheet: 'GlassSheet' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
+    './GlassSheet': { GlassSheet: 'GlassSheet', SheetFlatList: 'FlatList' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
     './ListeningNotes': { ListeningDetails: 'ListeningDetails' },
     'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../session/spoken': spoken,

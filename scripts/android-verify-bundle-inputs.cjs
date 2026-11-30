@@ -12,6 +12,9 @@ function sources(value) {
 }
 const bundled = sources(map);
 const required = [
+  'index.js', 'src/car/driver.ts', 'src/car/library.ts', 'src/car/spoken-library.ts', 'src/car/spoken-playback.ts',
+  'src/car/phone-controls.ts', 'src/cast/driver.ts', 'src/cast/native.ts', 'src/cast/download-sources.ts',
+  'src/cast/CastOutputButton.tsx', 'src/ui/SongRail.tsx', 'src/ui/GlassSheet.tsx',
   'app/index.tsx', 'src/listening/journal.ts', 'src/listening/use-spoken-progress.ts',
   'src/playback/preferences.ts', 'src/playback/preferences-native.ts',
   'src/offline/queue-journal.ts', 'src/offline/queue-model.ts', 'src/offline/queue-restore.ts',

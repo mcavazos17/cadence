@@ -5,14 +5,13 @@ import {
   Keyboard,
   Linking,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { uuid } from 'expo';
 import { session } from '../session/native';
 import { libraryImportCompleted } from '../library/native';
@@ -360,9 +359,8 @@ export function YouTubeImport({ videoId, dismiss, refresh, onPlayImported, onVie
                 </Text>
               )}
             </View>
-            <ScrollView
+            <SheetScrollView
               key={stage}
-              style={{ flex: 1 }}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={[styles.content, stage === 'receipt' && styles.receiptContent]}
             >
@@ -504,7 +502,7 @@ export function YouTubeImport({ videoId, dismiss, refresh, onPlayImported, onVie
                   </Pressable>
                 </>
               )}
-            </ScrollView>
+            </SheetScrollView>
             <View style={styles.footer}>
               {!!error && (
                 <Text accessibilityLiveRegion="polite" style={styles.error}>
@@ -559,7 +557,7 @@ export function YouTubeImport({ videoId, dismiss, refresh, onPlayImported, onVie
   );
 }
 const styles = StyleSheet.create({
-  frame: { width: '100%', maxWidth: 630, alignSelf: 'center', flex: 1 },
+  frame: { width: '100%', maxWidth: 630, alignSelf: 'center', flexShrink: 1 },
   header: { paddingHorizontal: 12, minHeight: 65, gap: 13, alignItems: 'center', flexDirection: 'row' },
   nav: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerText: {

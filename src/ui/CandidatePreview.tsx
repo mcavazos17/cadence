@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, BackHandler, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetch } from 'expo/fetch';
 import type { DirectoryFetch } from '../discovery/public-directory';
@@ -10,7 +10,7 @@ import { ActionButton, Artwork, IconButton, Label, Title } from './components';
 import { DeezerPreviewPlayer } from './DeezerPreviewPlayer';
 import { MotionScene } from './Motion';
 import { useCadenceTheme } from './theme';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { glassMaterial } from './glass';
 
 interface PreviewRequest { candidate: PreviewSelection; preferredSong?: string }
@@ -98,7 +98,7 @@ function PreviewSheet({ candidate, preferredSong, onClose }: PreviewRequest & { 
         <Title style={styles.title}>{ready?.song.title || candidate.title}</Title>
         <Label tone="secondary">{ready?.song.artist || candidate.artist}{ready?.listing.album ? ' · ' + ready.listing.album : ''}</Label>
       </View><IconButton name="close" label="Close preview" onPress={onClose} /></View>
-      <ScrollView bounces={false} contentContainerStyle={styles.content}>
+      <SheetScrollView bounces={false} contentContainerStyle={styles.content}>
         {result.phase === 'loading' && <ActivityIndicator color={colors.accent} accessibilityLabel="Finding Deezer preview" />}
         {result.phase === 'unavailable' && <><Label accessibilityLiveRegion="polite">Deezer has no matching sample for this release.</Label>
           {result.choices && result.choices.length > 1 && <ActionButton secondary label="Choose another edition" onPress={() => setSelected(undefined)} />}</>}
@@ -115,7 +115,7 @@ function PreviewSheet({ candidate, preferredSong, onClose }: PreviewRequest & { 
             onPress={() => { setResult({...ready,song}); setPickTrack(false); }} />)}
           {ready.choices.length > 1 && <ActionButton secondary label="Choose another edition" onPress={() => setSelected(undefined)} />}
         </>}
-      </ScrollView>
+      </SheetScrollView>
     </View>;
   if (docked) return <View pointerEvents="box-none" style={[StyleSheet.absoluteFill,styles.dock, {
     paddingBottom:insets.bottom + 84,paddingRight:insets.right + 14}]}>
@@ -126,7 +126,7 @@ function PreviewSheet({ candidate, preferredSong, onClose }: PreviewRequest & { 
 const styles = StyleSheet.create({
   dock:{alignItems:'flex-end',justifyContent:'flex-end'},source:{fontSize:10,lineHeight:16,fontWeight:'700',letterSpacing:1.3},
   sheet:{paddingHorizontal:16,paddingBottom:16,gap:12},
-  modalBody:{flex:1},
+  modalBody:{flexShrink:1},
   dockedSheet:{paddingTop:16,borderRadius:20,borderWidth:1},
   header:{flexDirection:'row',gap:12,alignItems:'center'},copy:{flex:1,minWidth:0}, title:{fontSize:22,lineHeight:29},
   content:{gap:12,paddingBottom:4},

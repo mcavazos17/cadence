@@ -25,7 +25,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
   const modules: Record<string, unknown> = { './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, AppState: { currentState: 'active', addEventListener: (_: string, fn: (state: string) => void) => { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } },
       BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 411, fontScale: 1 }), ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'View', 'TextInput', 'Modal'].map(name => [name, name])) },
-    './GlassSheet': { GlassSheet: 'GlassSheet' },
+    './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' },
     'expo/fetch': { fetch: async () => {throw Error('Unexpected public lookup');} },
     '../audiobook-requests/search': bookSearch, '../discovery/spelling': spelling,
     expo: { uuid: { v4: () => '00000000-0000-4000-8000-000000000003' } }, '../music-requests/model': { MusicRequestsModel }, '../music-requests/types': wire,

@@ -4,7 +4,7 @@ import type { SpokenEntry } from '../session/spoken';
 import { ActionButton, IconButton, Label, Notice, Title } from './components';
 import { Icon } from './Icons';
 import { MotionPressable } from './Motion';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { useCadenceTheme } from './theme';
 import { FeedSubscription } from './FeedSubscription';
 import { SpokenArtwork } from './SpokenArtwork';
@@ -70,7 +70,7 @@ export function PodcastLanding({ data, capabilities, onOpen, onEpisode, onImport
     {playError ? <Notice error message={playError} /> : null}
     {message ? <Notice message={message} action={followed ? () => onOpen(state.feeds.items.find(feed => feed.id === followed.id) || { id: followed.id, title: followed.title || 'Podcast', kind: 'feed' }) : undefined} actionLabel="Open show" /> : null}
     {adding ? <GlassSheet visible={active} accessibilityLabel="Dismiss feed editor" dismissDisabled={submitting} onRequestClose={() => setAdding(false)}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.addSection}>
+          <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.addSection}>
           <View style={styles.sectionHeader}><Title style={styles.shelfHeading}>{choice ? 'Follow show' : 'Add RSS feed'}</Title>
             <IconButton name="close" label="Close feed editor" disabled={submitting} onPress={() => setAdding(false)} /></View>
       {choice ? <View style={styles.selected}>{starter ? <Image accessible={false} source={starterCovers[starter.id]} style={styles.featuredCover} /> : <DirectoryCover artwork={choice.artwork} size={64} />}<View style={styles.copy}><Title style={styles.sectionTitle}>{choice.title}</Title><Label tone="secondary">{choice.publisher}</Label>{starter ? <Label tone="secondary" style={styles.small}>{starter.description}</Label> : null}</View></View> : null}
@@ -82,7 +82,7 @@ export function PodcastLanding({ data, capabilities, onOpen, onEpisode, onImport
         {onCheckServer ? <ActionButton label="Check server again" icon="refresh" busy={checkBusy} onPress={() => void checkServer()} /> : null}
         {checkError ? <Notice error message={checkError} /> : null}<ActionButton secondary label="Close" onPress={() => setAdding(false)} />
       </>}
-          </ScrollView>
+          </SheetScrollView>
     </GlassSheet> : null}
     <View style={{ display: section === 'discover' ? 'flex' : 'none' }}><PodcastDirectory embedded onSelect={add} onCustomUrl={() => add()} disabled={false} /></View>
     <View style={[styles.library, { display: section === 'library' ? 'flex' : 'none' }]}>

@@ -1,0 +1,13 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.cadence.auto'
+version = '0.1.0'
+android { namespace 'com.cadence.auto' }
+
+dependencies {
+  implementation 'androidx.media:media:1.7.0'
+  implementation 'com.facebook.react:react-android'
+}

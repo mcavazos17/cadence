@@ -1,11 +1,46 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Keyboard, Modal, PanResponder, Platform, Pressable, StyleSheet, View,
-  useWindowDimensions, type KeyboardEvent } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
+  useWindowDimensions, type FlatListProps, type KeyboardEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
+import { FlatList as GestureList, GestureDetector, GestureHandlerRootView, GestureStateManager, ScrollView as GestureScroll, State,
+  usePanGesture, type PanGesture } from 'react-native-gesture-handler';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { glassMaterial, sheetGeometry, shouldDismissSheet } from './glass';
+import { glassMaterial, sheetGeometry, sheetPullIntent, shouldDismissSheet } from './glass';
 import { palettes } from './palettes';
 import { useCadenceTheme } from './theme';
+
+const SheetScrollContext = createContext<{ pan: PanGesture; atTop: SharedValue<boolean> } | null>(null);
+
+function useSheetScroll(onScroll?: ScrollViewProps['onScroll']) {
+  const sheet = useContext(SheetScrollContext);
+  const atTop = sheet?.atTop;
+  const wasAtTop = useRef(true);
+  useLayoutEffect(() => () => { wasAtTop.current = true; atTop?.set(true); }, [atTop]);
+  const reportScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentInset } = event.nativeEvent;
+    const top = contentOffset.y <= 1 - (contentInset?.top ?? 0);
+    if (top !== wasAtTop.current) {
+      wasAtTop.current = top;
+      atTop?.set(top);
+    }
+    onScroll?.(event);
+  }, [atTop, onScroll]);
+  return sheet && { onScroll: reportScroll, scrollEventThrottle: 16, requireToFail: sheet.pan,
+    bounces: false, overScrollMode: 'never' as const };
+}
+
+/** Allow a downward pull begun at the leading edge to win before native scrolling takes over. */
+export function SheetScrollView(props: ScrollViewProps) {
+  const gesture = useSheetScroll(props.onScroll);
+  return gesture ? <GestureScroll {...props} {...gesture} style={[props.style, styles.scroll]} /> : <ScrollView {...props} />;
+}
+
+export function SheetFlatList<T>(props: FlatListProps<T>) {
+  const gesture = useSheetScroll(props.onScroll);
+  return gesture ? <GestureList {...props} {...gesture} style={[props.style, styles.scroll]} /> : <FlatList {...props} />;
+}
 
 type SheetProps = React.PropsWithChildren<{
   visible?: boolean;
@@ -19,17 +54,17 @@ type SheetProps = React.PropsWithChildren<{
 
 export function GlassSheet({ visible = true, onBack, onDismiss, ...props }: SheetProps) {
   const { reducedMotion } = useCadenceTheme();
-  const finishingDrag = useRef(false);
-  const back = () => { if (!props.dismissDisabled && !finishingDrag.current) (onBack ?? props.onRequestClose)(); };
+  const closing = useSharedValue(false);
+  const back = () => { if (!props.dismissDisabled && !closing.get()) (onBack ?? props.onRequestClose)(); };
   return <Modal visible={visible} transparent presentationStyle="overFullScreen"
     animationType={reducedMotion ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent
     onRequestClose={back} onDismiss={onDismiss} supportedOrientations={['portrait', 'landscape']}>
-    {visible && <SheetFrame {...props} finishingDrag={finishingDrag} />}
+    {visible && <SheetFrame {...props} closing={closing} />}
   </Modal>;
 }
 
 function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLabel = 'Dismiss sheet', dark,
-  finishingDrag }: SheetProps & { finishingDrag: React.RefObject<boolean> }) {
+  closing }: SheetProps & { closing: SharedValue<boolean> }) {
   const theme = useCadenceTheme();
   const appearance = dark ? 'dark' : theme.appearance;
   const colors = dark ? palettes.cyberpunk.colors : theme.colors;
@@ -39,14 +74,16 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   const [measuredHeight, setMeasuredHeight] = useState<number>();
   const [keyboardTop, setKeyboardTop] = useState(() => Keyboard.metrics()?.screenY);
   const [solid, setSolid] = useState(true);
-  const { height, offset, safeBottom } = sheetGeometry(measuredHeight ?? window.height, insets.top, insets.bottom, keyboardTop);
-  const [translation] = useState(() => new Animated.Value(0));
+  const { maxHeight, offset, safeBottom } = sheetGeometry(measuredHeight ?? window.height, insets.top, insets.bottom, keyboardTop);
+  const translation = useSharedValue(0);
+  const actualHeight = useSharedValue(maxHeight);
+  const atTop = useSharedValue(true);
+  const origin = useSharedValue({ x: 0, y: 0 });
   const fallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef({ height, onRequestClose, dismissDisabled, reducedMotion: theme.reducedMotion });
+  const latest = useRef({ onRequestClose, dismissDisabled, reducedMotion: theme.reducedMotion });
   useLayoutEffect(() => {
-    latest.current = { height, onRequestClose, dismissDisabled, reducedMotion: theme.reducedMotion };
-  }, [height, onRequestClose, dismissDisabled, theme.reducedMotion]);
-
+    latest.current = { onRequestClose, dismissDisabled, reducedMotion: theme.reducedMotion };
+  }, [onRequestClose, dismissDisabled, theme.reducedMotion]);
   useEffect(() => {
     const onKeyboard = (event: KeyboardEvent) => setKeyboardTop(event.endCoordinates.screenY);
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', onKeyboard);
@@ -67,62 +104,82 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   }, []);
   useEffect(() => () => {
     clearTimeout(fallback.current);
-    translation.stopAnimation();
-    finishingDrag.current = false;
-  }, [translation, finishingDrag]);
+    cancelAnimation(translation);
+    closing.set(false);
+  }, [translation, closing]);
 
-  // Reserve a full-width, 48dp gesture target. Lists, seek bars, forms and embedded players keep their own gestures.
-  const pan = useMemo(() => {
-    const settle = () => {
-      if (latest.current.reducedMotion) { translation.setValue(0); return; }
-      Animated.spring(translation, { toValue: 0, stiffness: 320, damping: 32, mass: .8, useNativeDriver: true }).start();
-    };
-    return PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_, g) => !finishingDrag.current && !latest.current.dismissDisabled && g.dy > 5 && g.dy > Math.abs(g.dx),
-      onPanResponderGrant: () => translation.stopAnimation(),
-      onPanResponderMove: (_, g) => translation.setValue(Math.max(0, g.dy)),
-      onPanResponderRelease: (_, g) => {
-        const state = latest.current;
-        if (state.dismissDisabled || !shouldDismissSheet(g.dy, g.vy, state.height)) { settle(); return; }
-        const dismiss = () => {
-          if (latest.current.dismissDisabled) { finishingDrag.current = false; settle(); return; }
-          // Give the parent time to remove the sheet. Only a vetoed / repurposed sheet animates back into view.
-          fallback.current = setTimeout(() => { finishingDrag.current = false; settle(); }, 70);
-          latest.current.onRequestClose();
-        };
-        finishingDrag.current = true;
-        if (state.reducedMotion) { dismiss(); return; }
-        Animated.timing(translation, { toValue: state.height, duration: 150, useNativeDriver: true }).start(({finished}) => {
-          if (finished) dismiss();
-          else finishingDrag.current = false;
-        });
-      },
-      onPanResponderTerminate: settle,
-    });
-  }, [translation, finishingDrag]);
+  const finish = useCallback(() => {
+    // A busy action can veto a dismissal. Restore the surface if the same sheet stays mounted.
+    fallback.current = setTimeout(() => {
+      closing.set(false);
+      translation.set(latest.current.reducedMotion ? 0 : withSpring(0, { damping: 28, stiffness: 320 }));
+    }, 80);
+    if (!latest.current.dismissDisabled) latest.current.onRequestClose();
+  }, [closing, translation]);
 
+  const reducedMotion = theme.reducedMotion;
+  // Android resets translationY when a manual pan activates. Measure from touch-down for the full pull.
+  const pan = usePanGesture({
+    enabled: !dismissDisabled, manualActivation: true, maxPointers: 1,
+    onTouchesDown: e => {
+      'worklet';
+      const finger = e.allTouches[0];
+      if (!finger || e.numberOfTouches !== 1 || closing.get() || (finger.y > 48 && !atTop.get())) {
+        GestureStateManager.fail(e.handlerTag);
+        return;
+      }
+      origin.set({ x: finger.absoluteX, y: finger.absoluteY });
+    },
+    onTouchesMove: e => {
+      'worklet';
+      if (e.state === State.ACTIVE) return;
+      const finger = e.allTouches[0];
+      if (!finger) return;
+      const start = origin.get();
+      const decision = sheetPullIntent(finger.absoluteX - start.x, finger.absoluteY - start.y);
+      if (decision === 'pull') GestureStateManager.activate(e.handlerTag);
+      else if (decision === 'scroll') GestureStateManager.fail(e.handlerTag);
+    },
+    onUpdate: e => {
+      'worklet';
+      translation.set(Math.max(0, e.absoluteY - origin.get().y));
+    },
+    onDeactivate: e => {
+      'worklet';
+      if (!e.canceled && shouldDismissSheet(e.absoluteY - origin.get().y, e.velocityY / 1000, actualHeight.get())) {
+        closing.set(true);
+        if (reducedMotion) scheduleOnRN(finish);
+        else translation.set(withTiming(actualHeight.get(), { duration: 150 }, finished => {
+          if (finished) scheduleOnRN(finish);
+        }));
+      } else {
+        translation.set(reducedMotion ? 0 : withSpring(0, { damping: 28, stiffness: 320 }));
+      }
+    },
+  });
+  const scroll = useMemo(() => ({ pan, atTop }), [pan, atTop]);
+  const dragStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translation.get() }] }));
   const nativeGlass = !solid && Platform.OS === 'ios' && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
-  const close = () => { if (!dismissDisabled && !finishingDrag.current) onRequestClose(); };
+  const close = () => { if (!dismissDisabled && !closing.get()) onRequestClose(); };
   const dismissLabel = /^(?:dismiss|close|cancel)\b/i.test(accessibilityLabel) ? accessibilityLabel : 'Dismiss ' + accessibilityLabel;
-  return <View style={styles.viewport} onLayout={e => setMeasuredHeight(e.nativeEvent.layout.height)}>
+  return <GestureHandlerRootView style={styles.viewport} onLayout={e => setMeasuredHeight(e.nativeEvent.layout.height)}>
     <Pressable accessible={false} importantForAccessibility="no" onPress={close}
       style={[StyleSheet.absoluteFill, { backgroundColor: glass.scrim }]} />
-    <Animated.View accessibilityViewIsModal onAccessibilityEscape={close}
-      style={[styles.sheet, { height, marginBottom: offset, paddingLeft: insets.left, paddingRight: insets.right,
+    <GestureDetector gesture={pan}><Animated.View onLayout={e => actualHeight.set(e.nativeEvent.layout.height)} accessibilityViewIsModal onAccessibilityEscape={close}
+      style={[styles.sheet, dragStyle, { maxHeight, marginBottom: offset, paddingLeft: insets.left, paddingRight: insets.right,
         paddingBottom: safeBottom, borderColor: glass.edge, borderTopColor: glass.highlight,
-        backgroundColor: nativeGlass ? 'transparent' : solid ? colors.surface : glass.sheet,
-        transform: [{ translateY: translation }] }]}>
+        backgroundColor: nativeGlass ? 'transparent' : solid ? colors.surface : glass.sheet }]}>
       {nativeGlass && <GlassView accessible={false} pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glass]}
         glassEffectStyle="regular" colorScheme={appearance} tintColor={colors.surface + '8C'} />}
-      <View {...pan.panHandlers} style={styles.dragTarget}>
+      <View style={styles.dragTarget}>
         <Pressable accessibilityRole="button" accessibilityLabel={dismissLabel} disabled={dismissDisabled}
           accessibilityState={{ disabled: !!dismissDisabled }} onPress={close} style={styles.dragTarget}>
           <View style={[styles.grip, { backgroundColor: glass.handle }]} />
         </Pressable>
       </View>
-      <View style={styles.body}>{children}</View>
-    </Animated.View>
-  </View>;
+      <SheetScrollContext.Provider value={scroll}><View style={styles.body}>{children}</View></SheetScrollContext.Provider>
+    </Animated.View></GestureDetector>
+  </GestureHandlerRootView>;
 }
 
 const styles = StyleSheet.create({
@@ -132,5 +189,6 @@ const styles = StyleSheet.create({
   glass: { borderTopLeftRadius: 30, borderTopRightRadius: 30 },
   dragTarget: { height: 48, justifyContent: 'center', alignItems: 'center', alignSelf: 'stretch' },
   grip: { width: 38, height: 5, borderRadius: 3 },
-  body: { flex: 1, minHeight: 0 },
+  body: { flexShrink: 1, minHeight: 0 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
 });

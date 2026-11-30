@@ -14,6 +14,7 @@ import { CatalogPager, musicCreditDestination, parseCatalogPage, type Album, typ
 import type { SpokenSelection } from '../src/session/spoken';
 import type { MediaQueueItem, QueueItem } from '../src/contracts/playback';
 import { useSpokenProgress } from '../src/listening/use-spoken-progress';
+import { attachPhoneProgress } from '../src/car/phone-controls';
 import { clearArtwork } from '../src/artwork/cache';
 import { clearMusicMetadata } from '../src/metadata/native';
 import { uuid } from 'expo';
@@ -57,6 +58,7 @@ export default function Cadence() {
   const [offlineRequests] = useState(() => new OfflineRequestGate());
   const route = useLocalSearchParams<{ offlineId?: string; offlineRequest?: string }>();
   const progress = useSpokenProgress(snapshot, session.capabilities.includes('listening-progress'), playSpoken);
+  useEffect(() => attachPhoneProgress(progress), [progress]);
   const identity = session.listeningIdentity;
   const scopeKey = connection.phase === 'connected' && identity ? JSON.stringify([identity.origin, identity.serverId,
     identity.libraryId, identity.principalId, identity.deviceSessionId]) : '';
@@ -176,12 +178,13 @@ export default function Cadence() {
     void (async () => {
       const restoreGeneration = generation.current;
       const restorePlayback = async () => {
-        if (restoreGeneration !== generation.current || operation.current !== undefined || playback.getSnapshot().queue.length) return;
+        if (restoreGeneration !== generation.current || operation.current !== undefined) return;
         const id = ++operationSequence.current; operation.current = id; restoringQueue.current = id;
         const owns = () => restoreGeneration === generation.current && operation.current === id;
         try {
           const recovered = await progress.recover(owns);
           if (!owns()) return;
+          if (playback.getSnapshot().queue.length) { await progress.reattach(recovered, owns); return; }
           const restored = await restoreQueueJournal(owns);
           if (restored && owns()) await progress.reattach(recovered, owns);
         }

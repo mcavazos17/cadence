@@ -38,7 +38,7 @@ function review(resolveSharedMusic: () => Promise<unknown>) {
   };
   const jsx = (type: any, props: any) => ({ type, props });
   const modules: Record<string, unknown> = {
-    './GlassSheet': { GlassSheet: 'GlassSheet' },
+    './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' },
     react,
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     'react-native': {

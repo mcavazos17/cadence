@@ -116,6 +116,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     next: async () => undefined, previous: async () => undefined };
   const module = { exports: {} as { default: () => ProofScreenProps } };
   const imports: Record<string, unknown> = {
+    '../src/car/phone-controls': { attachPhoneProgress: () => () => undefined },
     react: hooks, './downloads': { DownloadsScreen: 'DownloadsScreen' },
     './saved': { SavedPane: 'SavedPane' }, './discovery': { DiscoveryPane: 'DiscoveryPane' },
     'react/jsx-runtime': { jsx: (_type: unknown, props: ProofScreenProps) => props },

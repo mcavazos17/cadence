@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { GlassSheet } from './GlassSheet';
+import { AppState, StyleSheet, TextInput, View } from 'react-native';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import { requireOptionalNativeModule, uuid } from 'expo';
 import { session } from '../session/native';
 import { libraryImportCompleted } from '../library/native';
@@ -157,7 +157,7 @@ function ReviewOriginal({
   if (video) return <YouTubeImport videoId={video} dismiss={dismiss} refresh={refresh} {...actions} />;
   return (
     <GlassSheet accessibilityLabel="Dismiss music import" onRequestClose={dismiss} dismissDisabled={pending}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
+        <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
           <Title>Add to Cadence</Title>
           {done ? (
             <>
@@ -193,7 +193,7 @@ function ReviewOriginal({
               <ActionButton secondary label="Cancel" disabled={pending} onPress={dismiss} />
             </>
           )}
-        </ScrollView>
+        </SheetScrollView>
     </GlassSheet>
   );
 }

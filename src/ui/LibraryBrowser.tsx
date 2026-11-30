@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
 import type { Album, CatalogEntry, CatalogScope, CatalogSnapshot } from '../session/catalog';
 import { ActionButton, Artwork, CollectionLink, durationLabel, IconButton, Label, Notice, Title } from './components';
 import { Icon } from './Icons';
@@ -160,12 +160,12 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
       </> : null}{items.length > 0 && (!canGoBack || (isArtist && artistBackInHeader)) ? <ActionButton label="Refresh library" secondary icon="refresh" onPress={onRefresh} disabled={loading || loadingMore} /> : null}{searchMode && query && items.length > 0 && !loading && musicRequests?.enabled ? <ActionButton secondary icon="search" label="Find more music to request" onPress={discover} style={styles.footer} /> : null}{loadingMore ? <View style={styles.footer}><ActivityIndicator color={colors.accent} accessibilityLabel="Loading more music" /></View> : !preview && !artistAbout && nextCursor && !error ? <ActionButton label={`Load more ${noun}`} secondary onPress={onLoadMore} style={styles.footer} /> : null}{!searchMode && !canGoBack && onOpenSaved ? <View style={styles.collectionFooter}><Title style={styles.collectionTitle}>Your collection</Title><CollectionLink icon="heart" title="Favorites & playlists" detail="Your own arrangements, always close" onPress={onOpenSaved} />{onOpenDownloads ? <CollectionLink icon="download" title="Downloads" detail="Manage the audio saved on this device" onPress={onOpenDownloads} /> : null}</View> : null}</View>}
     />}
     <GlassSheet visible={!!actionTrack} accessibilityLabel="Dismiss song actions" onRequestClose={() => setActionTrack(undefined)}>
-      <ScrollView contentContainerStyle={styles.menu}>
+      <SheetScrollView contentContainerStyle={styles.menu}>
         <Title style={styles.detailTitle}>{actionTrack && 'title' in actionTrack ? actionTrack.title : 'Song actions'}</Title>
         <ActionButton label="Save to Favorites or a playlist" secondary onPress={() => { if (actionTrack) onSave?.(actionTrack.id); setActionTrack(undefined); }} />
         {onDownload ? <ActionButton label="Download" icon="download" secondary disabled={downloading} onPress={() => { if (actionTrack) void download(actionTrack.id); setActionTrack(undefined); }} /> : null}
         <ActionButton label="Cancel" secondary onPress={() => setActionTrack(undefined)} />
-      </ScrollView>
+      </SheetScrollView>
     </GlassSheet>
   </View>;
 }

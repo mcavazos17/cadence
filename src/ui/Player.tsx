@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, FlatList, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Slider from '@react-native-community/slider';
 import type { PlaybackController, PlaybackSnapshot, QueueItem } from '../contracts/playback';
 import { Artwork, durationLabel, IconButton, Label, Notice, Title, terminalFace } from './components';
@@ -14,9 +14,11 @@ import type { BookmarkContext } from '../listening/use-spoken-progress';
 import type { SpokenSelection } from '../session/spoken';
 import { bookTimeline, type BookChapter } from '../listening/book-timeline';
 import { SourceFacts } from './SourceFacts';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetScrollView, SheetFlatList } from './GlassSheet';
 import { glassMaterial } from './glass';
 import { usePlayback } from '../playback';
+import { SongRail } from './SongRail';
+import { CastOutputButton } from '../cast/CastOutputButton';
 
 export type PlayerCommands = Pick<PlaybackController, 'play' | 'pause' | 'seek' | 'next' | 'previous'> & Partial<Pick<PlaybackController,
   'selectQueueItem' | 'setRate' | 'setSkipIntervals' | 'skipBackward' | 'skipForward' | 'setRepeat' | 'setShuffle' | 'setSleepTimer'>>;
@@ -58,15 +60,20 @@ function ProgressLine({ value, identity, playing }: { value: number; identity: s
   </View>;
 }
 
-function PlaybackSlider({ style, ...props }: React.ComponentProps<typeof Slider>) {
+function PlaybackSlider({ style, song, ...props }: React.ComponentProps<typeof Slider> & {
+  song?: { id: string; playing: boolean; rate?: number };
+}) {
   const { colors } = useCadenceTheme();
   const trackColor = props.disabled ? colors.border : colors.secondary;
   // Android's native inactive-track drawable applies opacity even to an opaque tint.
   // Draw its rail behind the native thumb, progress, touch and accessibility control.
   return <View style={style}>
-    {Platform.OS === 'android' && <View pointerEvents="none" accessible={false} importantForAccessibility="no"
+    {song ? <SongRail key={song.id} seconds={props.value ?? 0} duration={props.disabled ? 0 : props.maximumValue ?? 0}
+      running={song.playing} rate={song.rate} /> : Platform.OS === 'android' && <View pointerEvents="none" accessible={false} importantForAccessibility="no"
       style={[styles.androidSeekRail, { backgroundColor: trackColor }]} />}
-    <Slider {...props} style={styles.slider} maximumTrackTintColor={Platform.OS === 'android' ? 'transparent' : trackColor} />
+    <Slider {...props} style={styles.slider} minimumTrackTintColor={song ? 'transparent' : props.minimumTrackTintColor}
+      thumbTintColor={song ? 'transparent' : props.thumbTintColor}
+      maximumTrackTintColor={song || Platform.OS === 'android' ? 'transparent' : trackColor} />
   </View>;
 }
 
@@ -77,6 +84,7 @@ function MiniTimeline({ snapshot, onSeek }: { snapshot: PlaybackSnapshot; onSeek
   const position = Math.min(duration, Math.max(0, snapshot.positionSeconds || 0));
   return <View style={styles.wideTimeline}>
     <PlaybackSlider style={styles.miniSlider} minimumValue={0} maximumValue={duration || 1} value={drag ?? position}
+      song={snapshot.queue[snapshot.index]?.mediaKind === 'music' ? { id: snapshot.queue[snapshot.index]!.id, playing: drag === undefined && snapshot.status === 'playing', rate: snapshot.controls?.rate } : undefined}
       accessibilityLabel="Playback position" disabled={!duration} step={1} minimumTrackTintColor={colors.accent}
       thumbTintColor={colors.text} onSlidingStart={setDrag} onValueChange={setDrag}
       onSlidingComplete={value => { void onSeek(value).finally(() => setDrag(undefined)); }} />
@@ -106,7 +114,9 @@ export const MiniPlayer = memo(function MiniPlayer({ snapshot, commands, onExpan
   const skipBack = () => void (commands.skipBackward ? commands.skipBackward() : commands.seek(Math.max(0, snapshot.positionSeconds - controls.skipBackwardSeconds)));
   const skipAhead = () => void (commands.skipForward ? commands.skipForward() : commands.seek(snapshot.positionSeconds + controls.skipForwardSeconds));
   const miniTitle = item.mediaKind === 'audiobook' && item.albumTitle && item.title !== item.albumTitle ? item.title + ' · ' + item.albumTitle : copy.title;
-  const progress = <ProgressLine identity={identity} value={ratio} playing={playing} />;
+  const progress = spoken ? <ProgressLine identity={identity} value={ratio} playing={playing} /> :
+    <View style={styles.compactSongRail}><SongRail key={identity} compact seconds={snapshot.positionSeconds}
+      duration={snapshot.durationSeconds} running={playing} rate={controls.rate} /></View>;
   return <View style={[styles.mini, expanded && styles.wideMini, { borderColor: glass.edge, borderTopColor: glass.highlight, backgroundColor: glass.surface }]}>
     <View style={styles.miniBody}>
       <MotionPressable pressScale={.985} accessibilityRole="button" accessibilityLabel={`Open player. ${item.title}${item.artist ? `, ${item.artist}` : ''}`} onPress={onExpand} style={styles.miniOpen}>
@@ -195,10 +205,11 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
   return <View style={styles.player} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     <View style={styles.playerHeader}>
       <Icon name="music" size={20} color={colors.accent} /><Label style={styles.deskBrand}>Cadence</Label><Label tone="secondary" style={styles.playerContext}>· Listening Desk</Label>
+      <CastOutputButton />
       {onClose ? <IconButton name="down" label="Close player" onPress={onClose} /> : null}
       <IconButton name="queue" label={`View queue, ${snapshot.queue.length} items`} onPress={onQueue} />
     </View>
-    <ScrollView contentContainerStyle={styles.playerScroll} showsVerticalScrollIndicator={false}>
+    <SheetScrollView contentContainerStyle={styles.playerScroll} showsVerticalScrollIndicator={false}>
       <View style={[styles.hero, !isBook && styles.musicHero, fontScale >= 1.45 && styles.largeHero]}>{cover}
         {music && <SourceFacts source={item.catalogSource} />}
         {isBook && <View style={[styles.bookIdentity, fontScale >= 1.45 && styles.stackedBookIdentity]}><Title style={styles.bookTitle}>{copy.title}</Title>
@@ -222,6 +233,7 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
       <View style={styles.timeline}>
         {isBook && <Label style={styles.time}>{sectionName} · {durationLabel(Math.max(0, displayPosition - start))} / {durationLabel(Math.max(0, end - start))}</Label>}
         <PlaybackSlider
+          song={music ? { id: item.id, playing: !seeking && snapshot.status === 'playing', rate: controls.rate } : undefined}
           style={styles.slider} minimumValue={start} maximumValue={Math.max(start + 1, end)} step={1}
           value={Math.max(start, Math.min(end, displayPosition))} disabled={end <= start || snapshot.status === 'loading'}
           minimumTrackTintColor={colors.accent} thumbTintColor={colors.accent}
@@ -280,11 +292,11 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
       {item.mediaKind === 'music' && item.artist && item.albumTitle ? <ListeningDetails kind="track" trackId={item.id} title={item.title} artist={item.artist} album={item.albumTitle} duration={item.durationSeconds} /> : null}
       {!isBook && bookmarks ? <Bookmarks context={bookmarks} /> : null}
       {snapshot.error ? <Notice error message={snapshot.error.message} /> : null}
-    </ScrollView>
+    </SheetScrollView>
     {chaptersOpen && <GlassSheet onRequestClose={() => setChaptersOpen(false)} accessibilityLabel={`Dismiss ${sectionName.toLowerCase()}s`}>
       <View style={styles.queueHeader}><Title>{sectionName}s</Title><IconButton name="close" label={`Close ${sectionName.toLowerCase()}s`} onPress={() => setChaptersOpen(false)} /></View>
         {chapterError && <Notice error message="That chapter could not be opened. Check that its audio is available." />}
-        <FlatList data={chapters} keyExtractor={c => c.partId + ':' + c.start} renderItem={({item, index}) => chapterRow(item, index)} contentContainerStyle={styles.queueList} />
+        <SheetFlatList data={chapters} keyExtractor={c => c.partId + ':' + c.start} renderItem={({item, index}) => chapterRow(item, index)} contentContainerStyle={styles.queueList} />
       </GlassSheet>}
   </View>;
 }
@@ -309,7 +321,7 @@ export function PlayerModal({ visible, onClose, snapshot, commands, onCredit, on
 export function QueueModal({ visible, snapshot, onClose, onSelect }: { visible: boolean; snapshot: PlaybackSnapshot; onClose: () => void; onSelect?: PlayerCommands['selectQueueItem'] }) {
   return <GlassSheet visible={visible} onRequestClose={onClose} accessibilityLabel="Dismiss queue">
       <View style={styles.queueHeader}><Title style={styles.queueTitle}>Queue</Title><IconButton name="close" label="Close queue" onPress={onClose} /></View>
-      <FlatList data={snapshot.queue} keyExtractor={(item, index) => `${item.id}:${index}`} extraData={snapshot.index}
+      <SheetFlatList data={snapshot.queue} keyExtractor={(item, index) => `${item.id}:${index}`} extraData={snapshot.index}
         contentContainerStyle={styles.queueList}
         ListEmptyComponent={<Label tone="secondary">Your next listen starts in the library.</Label>}
         renderItem={({ item, index }) => <QueueRow item={item} playing={index === snapshot.index} index={index} onSelect={onSelect} />}
@@ -336,13 +348,14 @@ const styles = StyleSheet.create({
   wideMini: { marginHorizontal: 14, marginBottom: 8 }, wideTimeline: { flex: .7, flexDirection: 'row', alignItems: 'center', gap: 9, marginHorizontal: 12 },
   miniTransport: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }, miniSlider: { flex: 1, minWidth: 55, height: 48 },
   miniBody: { flexDirection: 'row', alignItems: 'center', padding: 8, gap: 2 },
+  compactSongRail: { height: 10, overflow: 'hidden', marginBottom: 3 },
   miniOpen: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
   miniCopy: { flex: 1, minWidth: 0 },
   miniTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
   miniSubtitle: { fontSize: 12, lineHeight: 18 },
   miniProgress: { height: 2, overflow: 'hidden' },
   busyControl: { width: 48, height: 48, justifyContent: 'center', alignItems: 'center' },
-  player: { flex: 1, minWidth: 0 },
+  player: { flexShrink: 1, minWidth: 0 },
   playerHeader: { minHeight: 56, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
   playerContext: { flex: 1, fontSize: 14 },
   deskBrand: { fontSize: 18, fontWeight: '700' },
@@ -384,7 +397,7 @@ const styles = StyleSheet.create({
   playerFooter: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 8 },
   queueButton: { flex: 1, minHeight: 48, minWidth: 90, borderWidth: 1, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   queueLabel: { fontSize: 14 },
-  noPlayer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 16 },
+  noPlayer: { flexShrink: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 16 },
   noPlayerTitle: { fontSize: 25, lineHeight: 32, textAlign: 'center' },
   centered: { textAlign: 'center' },
   queueHeader: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },

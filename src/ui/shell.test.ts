@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import type { ProofScreenProps } from './ProofScreen';
 import { mediaRailWidth } from './layout';
+import { palettes } from './palettes';
 import { youtubeVideoId, youtubeWatchUrl } from '../music-requests/youtube';
 
 type Element = { type: string | { name: string }; props: Record<string, any> };
@@ -39,8 +40,8 @@ function harness(width = 390) {
     useWindowDimensions: () => ({ width, fontScale: 1 }), Platform: { OS: 'android' },
     ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Modal', 'ScrollView', 'StatusBar', 'TextInput', 'View'].map(name => [name, name])) };
   const modules: Record<string, unknown> = {
-    './CadenceTabBar': { CadenceTabBar: 'CadenceTabBar' },
-    './GlassSheet': { GlassSheet: 'Modal' }, './SheetConfirmation': { SheetConfirmation: 'SheetConfirmation' },
+    './CadenceTabBar': { CadenceTabBar: 'CadenceTabBar' }, './palettes': { palettes },
+    './GlassSheet': { GlassSheet: 'Modal', SheetScrollView: 'ScrollView' }, './SheetConfirmation': { SheetConfirmation: 'SheetConfirmation' },
     './glass': { glassMaterial: () => ({}) },
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, 'react-native': rn,
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ left: 0, right: 0 }) },
@@ -141,7 +142,8 @@ test('More on cover and unfolded screens returns from Settings or Downloads to t
     assert.equal(nav().value, 'more');
     assert.ok(!nodes(app.render()).some(node => node.type === 'Modal'));
     assert.ok(!nodes(app.render()).some(node => node.props.label === 'Import from YouTube'));
-    press(app.render(), 'Settings');
+    assert.ok(!nodes(app.render()).some(node => node.props.label === 'Settings'));
+    press(app.render(), 'Appearance');
     assert.ok(find(app.render(), 'SettingsPane'));
     assert.equal(app.back(), true);
     assert.equal(nav().value, 'more');

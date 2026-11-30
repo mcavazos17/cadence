@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { GlassSheet } from './GlassSheet';
+import { GlassSheet, SheetFlatList } from './GlassSheet';
 import { parsePodcastDetail, parseSpoken, spokenPath, SpokenPager, SpokenPartUnavailable, type SpokenEntry, type SpokenScope, type SpokenSelection } from '../session/spoken';
 import type { DownloadProvenance } from '../listening/offline-spoken';
 import type { ProgressEntity, ProgressPoint } from '../listening/types';
@@ -311,7 +311,7 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
     <GlassSheet visible={active && !!chapterPart} accessibilityLabel="Dismiss chapters" onRequestClose={() => setChapterPart(undefined)}>
       <View style={styles.heading}><View style={styles.copy}><Title style={styles.pageTitle}>Chapters</Title><Label tone="secondary">{chapterPart?.title}</Label></View><IconButton name="close" label="Close chapters" onPress={() => setChapterPart(undefined)} /></View>
       {error ? <Notice error message={error} /> : null}
-      <FlatList data={chapterPart?.chapters || []} keyExtractor={(_, index) => String(index)} contentContainerStyle={styles.list}
+      <SheetFlatList data={chapterPart?.chapters || []} keyExtractor={(_, index) => String(index)} contentContainerStyle={styles.list}
         renderItem={({ item, index }) => <Pressable accessibilityRole="button" accessibilityLabel={`Play chapter ${index + 1}: ${item.title}`} disabled={busy}
           onPress={() => { if (chapterPart) void play(chapterPart, item.startSeconds); }}
           style={[styles.mainRow, styles.row, { borderBottomColor: colors.border }]}>
