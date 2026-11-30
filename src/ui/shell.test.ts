@@ -44,7 +44,7 @@ function harness(width = 390) {
     './GlassSheet': { GlassSheet: 'Modal', SheetScrollView: 'ScrollView' }, './SheetConfirmation': { SheetConfirmation: 'SheetConfirmation' },
     './glass': { glassMaterial: () => ({}) },
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, 'react-native': rn,
-    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ left: 0, right: 0 }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 0, right: 0, top: 26, bottom: 24 }) },
     './components': Object.fromEntries(['ActionButton', 'Artwork', 'IconButton', 'Label', 'Notice', 'Title'].map(name => [name, name])),
     './Icons': { Icon: 'Icon', CadenceMark: 'CadenceMark' },
     './Player': { LiveMiniPlayer: 'MiniPlayer', PlayerPanel: 'PlayerPanel', PlayerModal: 'PlayerModal', QueueModal: 'QueueModal' },
@@ -55,7 +55,7 @@ function harness(width = 390) {
     './Motion': { MotionSelection: 'MotionSelection', MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
     'expo-router': {usePathname: () => '/'}, './PlaybackOptions': {PlaybackOptions:'PlaybackOptions'}, './layout': { mediaRailWidth },
     './LibraryBrowser': { LibraryBrowser: 'LibraryBrowser' }, './SpokenBrowser': { SpokenBrowser: 'SpokenBrowser' },
-    './HomePane': { HomePane: 'HomePane', mediaSections: [{kind:'music',label:'Music',icon:'music'},{kind:'podcasts',label:'Podcasts',icon:'podcast'},{kind:'books',label:'Audiobooks',icon:'book'}] },
+    './HomePane': { HomePane: 'HomePane', MusicStartupSkeleton: 'MusicStartupSkeleton', mediaSections: [{kind:'music',label:'Music',icon:'music'},{kind:'podcasts',label:'Podcasts',icon:'podcast'},{kind:'books',label:'Audiobooks',icon:'book'}] },
   };
   const exports: Record<string, any> = {};
   runInNewContext(compiled, { exports, require: (name: string) => { if (!(name in modules)) throw new Error(name); return modules[name]; } });
@@ -99,6 +99,20 @@ function press(root: Element, label: string) {
   assert.ok(result, `${label} should be available`);
   result.props.onPress();
 }
+
+test('restoring uses the Music layout and keeps offline downloads reachable until the session settles', () => {
+  const app = harness();
+  app.props.connection.phase = 'restoring';
+  let opened = false;
+  app.props.downloads = { available:true, open:() => { opened = true; }, enqueue:async () => {} };
+  const restoring = app.render();
+  assert.equal(Object.assign({}, ...restoring.props.style).paddingTop, 26);
+  find(restoring, 'MusicStartupSkeleton');
+  press(restoring, 'Open Downloads');
+  assert.ok(opened);
+  app.props.connection.phase = 'disconnected';
+  assert.ok(!nodes(app.render()).some(node => node.type === 'MusicStartupSkeleton'));
+});
 
 test('media tabs keep the spoken browsers mounted and direct search to the active medium', async () => {
   const app = harness();

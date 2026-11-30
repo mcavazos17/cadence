@@ -7,6 +7,7 @@ import * as spoken from '../session/spoken';
 import * as presentation from './spoken-presentation';
 import { PodcastLandingData } from './podcast-landing-data';
 import type { SpokenBrowserActions } from './SpokenBrowser';
+import type { ProgressPoint } from '../listening/types';
 const book = '00000000-0000-4000-8000-000000000001', part = '00000000-0000-4000-8000-000000000002', last = '00000000-0000-4000-8000-000000000003';
 type Node = { type?: unknown; props?: Record<string, any> };
 function walk(node: any): Node[] {
@@ -20,6 +21,11 @@ function find(tree: Node, predicate: (props: Record<string, any>) => boolean): N
 }
 function textOf(node: any): string { if (typeof node === 'string') return node; if (Array.isArray(node)) return node.map(textOf).join(''); return node?.props ? textOf(node.props.children) : ''; }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, active = true) {
   const backHandlers = new Set<() => boolean>();
   const slots: any[] = [], effects: (() => void)[] = []; let cursor = 0;
@@ -32,6 +38,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const native = Object.fromEntries(['ActivityIndicator', 'FlatList', 'Modal', 'Pressable', 'ScrollView', 'View'].map(name => [name, name]));
   const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    './LoadingSkeleton': { SkeletonGroup: 'SkeletonGroup', SkeletonBlock: 'SkeletonBlock' },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetFlatList: 'FlatList' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
     './ListeningNotes': { ListeningDetails: 'ListeningDetails' },
     'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
@@ -49,6 +56,77 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
     replayEffects: () => { for (const slot of slots) if (slot && Object.hasOwn(slot, 'deps')) { slot.cleanup?.(); slot.cleanup = undefined; slot.deps = undefined; } },
   };
 }
+test('the audiobook grid opens before saved places arrive and keeps its resolved resume card on revisit and refresh', async () => {
+  const catalog = deferred<unknown>(), refresh = deferred<unknown>();
+  const first = deferred<ProgressPoint>(), second = deferred<ProgressPoint>();
+  let visits = 0;
+  const f = fixture('books', {
+    capabilities:['spoken-collections','listening-progress'],
+    bookRequests:{scope:'fixture', api:{} as any},
+    request:async () => ++visits === 1 ? catalog.promise : refresh.promise,
+    readProgress:async entry => entry.id === book ? first.promise : second.promise,
+    play:async () => {},
+  });
+  const list = () => find(f.render(), p => p.numColumns !== undefined).props!;
+  function loading() {
+    const screen = list();
+    assert.equal(screen.ListHeaderComponent.type.name, 'BookShelfLoading');
+    assert.equal(screen.ListEmptyComponent, undefined);
+    assert.equal(screen.data.length, 0);
+  }
+  loading();
+  catalog.resolve({ items:[{id:book, title:'First book'}, {id:last, title:'Second book'}] });
+  const checking = () => {
+    const screen = list();
+    assert.equal(screen.data.length, 2);
+    const bookTile = screen.renderItem({ item:screen.data[0] });
+    assert.equal(typeof bookTile.props.onPress, 'function');
+    assert.equal(bookTile.props.disabled, false);
+    find(screen.ListHeaderComponent, p => p.label === 'Checking saved places');
+    find(screen.ListHeaderComponent, p => p.label === 'Find and request audiobooks');
+    assert.equal(walk(screen.ListHeaderComponent).some(n => n.props?.accessibilityLabel?.startsWith('Continue ')), false);
+  };
+  await tick(); checking(); await tick();
+  const point = { revision:1, epoch:0, partId:part, positionMs:14000, completed:false };
+  second.resolve(point); await tick(); checking();
+  first.resolve({ ...point, revision:0, partId:null, positionMs:0 }); await tick();
+  const ready = () => {
+    const screen = list();
+    assert.equal(screen.data.length, 2);
+    find(screen.ListHeaderComponent, p => p.accessibilityLabel?.startsWith('Continue Second book'));
+    return screen;
+  };
+  ready();
+  f.setActive(false); f.render(); f.setActive(true); ready();
+  find(ready().ListHeaderComponent, p => p.label === 'Refresh collection').props!.onPress();
+  ready();
+  refresh.resolve({items:[]}); await tick();
+  assert.equal(list().data.length, 0);
+  assert.ok(textOf(list().ListEmptyComponent).includes('A good book starts here.'));
+});
+test('a populated audiobook shelf without saved progress has no resume carousel or invented recommendation', async () => {
+  const f = fixture('books', { capabilities:['spoken-collections','listening-progress'],
+    request:async () => ({items:[{id:book, title:'A book'}]}),
+    readProgress:async () => ({revision:0, epoch:0, partId:null, positionMs:0, completed:false}), play:async () => {} });
+  f.render(); await tick(); f.render(); await tick();
+  const list = find(f.render(), p => p.numColumns !== undefined).props!;
+  assert.equal(list.data.length, 1);
+  assert.ok(textOf(list.ListHeaderComponent).includes('Your audiobooks'));
+  assert.equal(walk(list.ListHeaderComponent).some(n => n.props?.accessibilityLabel?.startsWith('Continue ')), false);
+});
+test('a filtered book shelf distinguishes pending or failed progress from a genuinely empty result', async () => {
+  const invalid = deferred<ProgressPoint>();
+  const f = fixture('books', { capabilities:['spoken-collections','listening-progress'],
+    request:async () => ({items:[{id:book, title:'A book'}]}), readProgress:() => invalid.promise, play:async () => {} });
+  const list = () => find(f.render(), p => p.numColumns !== undefined).props!;
+  list(); await tick();
+  find(list().ListHeaderComponent, p => p.accessibilityRole === 'button' && textOf(p.children) === 'Finished').props!.onPress();
+  assert.equal(list().ListEmptyComponent.props.label, 'Checking saved places');
+  invalid.resolve({revision:0, epoch:0, partId:null, positionMs:-1, completed:false});
+  await tick();
+  assert.equal(list().ListEmptyComponent, undefined);
+  find(list().ListHeaderComponent, p => p.message?.startsWith('Some saved places could not be loaded'));
+});
 test('audiobook requests open inside the shelf, support hardware back, and open an indexed spoken book', async () => {
   const paths: string[] = [];
   const f = fixture('books', { capabilities: ['spoken-collections','music-requests'], bookRequests: {scope: 'fixture', api: {} as any},
@@ -165,7 +243,7 @@ test('the contextual podcast search opens the directory and Android Back returns
   const f = fixture('podcasts', { capabilities: ['podcast-rss'], request: async () => ({ items: [] }), play: async () => {} });
   f.render(); await tick();
   f.search(); f.render();
-  assert.equal(f.render().props!.data.section, 'discover');
+  assert.equal(f.render().props!.directory, 'open');
   assert.equal([...f.backHandlers].at(-1)!(), true);
-  assert.equal(f.render().props!.data.section, 'library');
+  assert.equal(f.render().props!.directory, 'closed');
 });

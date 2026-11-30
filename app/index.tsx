@@ -66,7 +66,7 @@ export default function Cadence() {
   const [songShelf, setSongShelf] = useState<{ scope: string; items: QueueItem[] }>();
   useEffect(() => {
     if (!scopeKey) { setSongShelf(undefined); return; }
-    if (catalog.scope.kind === 'tracks' && !catalog.scope.query && !catalog.loading && !catalog.error) {
+    if (catalog.revision > 0 && catalog.scope.kind === 'tracks' && !catalog.scope.query && !catalog.loading && !catalog.error) {
       setSongShelf({ scope: scopeKey, items: catalog.items.flatMap(item => item.kind === 'track' && item.available ? [trackItem(item)] : []).slice(0, 8) });
     }
   }, [scopeKey, catalog]);
@@ -89,7 +89,9 @@ export default function Cadence() {
     void session.requestCatalog('/albums?take=8&available=true').then(raw => {
       const albums = parseCatalogPage(raw, { kind: 'albums' }).items.filter((item): item is Album => item.kind === 'album' && item.available);
       if (active) setAlbumShelf({ scope: scopeKey, albums });
-    }).catch(() => {});
+    }).catch(() => {
+      if (active) setAlbumShelf(previous => previous?.scope === scopeKey ? previous : { scope: scopeKey, albums: [] });
+    });
     return () => { active = false; };
   }, [scopeKey, shelfRevision]);
   const [recentShelf, setRecentShelf] = useState<{ scope: string; items: QueueItem[] }>();
@@ -102,7 +104,9 @@ export default function Cadence() {
     const current = () => active && requestGeneration === generation.current;
     void recentPlayableMusic(() => session.history(), id => session.requestCatalog('/tracks/' + id), current)
       .then(items => { if (current()) setRecentShelf({ scope: scopeKey, items }); })
-      .catch(() => { /* Keep the existing shelf when history is temporarily unreachable. */ });
+      .catch(() => {
+        if (current()) setRecentShelf(previous => previous?.scope === scopeKey ? previous : { scope: scopeKey, items: [] });
+      });
     return () => { active = false; };
   }, [scopeKey, hasHistory, shelfRevision, recentRevision]);
   const recentSongs = hasHistory && recentShelf?.scope === scopeKey ? recentShelf.items : [];
@@ -416,12 +420,15 @@ export default function Cadence() {
     } finally { if (operation.current === id) operation.current = undefined; }
   }
 
-  return <ProofScreen renderTool={(page, close, open, trackId) => {
+  return <ProofScreen libraryScope={scopeKey} renderTool={(page, close, open, trackId) => {
     if (page === 'downloads') return <DownloadsScreen embedded onBack={close} />;
     if (page === 'saved') return <SavedPane embedded target={trackId} onBack={close} onImports={() => open('imports')} />;
     return <DiscoveryPane key={page} view={page} embedded onBack={close} />;
   }} onDiscoverPodcasts={() => router.push('/discover-podcasts')} connection={connection} catalog={{ tracks,
-    recentSongs, onPlayRecentSong: id => playTrack(id, recentSongs, { continueSingle: true }),
+    recentSongs, recentLoading: !!scopeKey && hasHistory && recentShelf?.scope !== scopeKey,
+    albumsLoading: !!scopeKey && albumShelf?.scope !== scopeKey,
+    homeLoading: !!scopeKey && songShelf?.scope !== scopeKey && catalog.scope.kind === 'tracks' && !catalog.scope.query && !catalog.error,
+    onPlayRecentSong: id => playTrack(id, recentSongs, { continueSingle: true }),
     homeSongs, onPlayHomeSong: id => playTrack(id, homeSongs, { continueSingle: true }), albums: albumShelf?.scope === scopeKey ? albumShelf.albums : [], loading: catalog.loading, loadingMore: catalog.loadingMore,
     hasMore: !!catalog.nextCursor, error: catalog.error }} browser={{ snapshot: catalog, title: trail[trail.length - 1]!.title,
     artistShelf: artistShelf && artistShelf.scope === scopeKey && artistShelf.artistId === artistId ? artistShelf : undefined,

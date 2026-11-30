@@ -59,13 +59,24 @@ export class SpokenProgressReader {
   private active = 0;
   private queue: ProgressEntity[] = [];
   private requested = new Set<string>();
+  private failures = new Set<string>();
   private listeners = new Set<() => void>();
   private state: { points: Readonly<Record<string, ProgressPoint>>; pending: number; failed: boolean } = { points: {}, pending: 0, failed: false };
   constructor(private read: (entity: ProgressEntity) => Promise<ProgressPoint>) {}
   getSnapshot = () => this.state;
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   private publish(next: typeof this.state) { this.state = next; for (const listener of this.listeners) listener(); }
-  clear() { ++this.revision; this.queue = []; this.requested.clear(); this.publish({ points: {}, pending: 0, failed: false }); }
+  hasResult(entity: ProgressEntity) {
+    const key = progressKey(entity);
+    return !!this.state.points[key] || this.failures.has(key);
+  }
+  clear(keepKnownPoints = false) {
+    ++this.revision;
+    this.queue = [];
+    this.requested.clear();
+    this.failures.clear();
+    this.publish({ points: keepKnownPoints ? this.state.points : {}, pending: 0, failed: false });
+  }
   ensure(entities: readonly ProgressEntity[]) {
     for (const entity of entities) if (!this.requested.has(progressKey(entity))) { this.requested.add(progressKey(entity)); this.queue.push(entity); }
     this.publish({ ...this.state, pending: this.queue.length + this.active });
@@ -79,7 +90,11 @@ export class SpokenProgressReader {
         if (revision !== this.revision || value === undefined) return;
         const point = progressPoint(value);
         if (revision === this.revision) this.publish({ ...this.state, points: { ...this.state.points, [progressKey(entity)]: point } });
-      }).catch(() => { if (revision === this.revision) this.publish({ ...this.state, failed: true }); })
+      }).catch(() => {
+        if (revision !== this.revision) return;
+        this.failures.add(progressKey(entity));
+        this.publish({ ...this.state, failed: true });
+      })
         .finally(() => { --this.active; this.publish({ ...this.state, pending: this.queue.length + this.active }); this.pump(); });
     }
   }

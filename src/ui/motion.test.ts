@@ -61,6 +61,64 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
   assert.deepEqual(opened, [url, url, url]);
 });
 
+function musicHomeFixture(width = 390, fontScale = 1) {
+  return load('./HomePane.tsx', {
+    react: {}, 'react-native': { View: 'View', ScrollView: 'ScrollView', StyleSheet: { create: (style: unknown) => style },
+      useWindowDimensions: () => ({ width, fontScale }) },
+    './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },
+    './LoadingSkeleton': { SkeletonGroup: 'LoadingRegion', SkeletonBlock: 'Shape' },
+    './components': { SectionHeading: 'Heading', Label: 'Label', CollectionLink: 'Link', ActionButton: 'Button', Artwork: 'Artwork' },
+    './Motion': { MotionPressable: 'Press' }, './Icons': {},
+  });
+}
+
+test('Music reserves the shelf before Your library and releases placeholders when reads settle empty', () => {
+  const { HomePane } = musicHomeFixture();
+  const props = { tracks: [], loading: true, recentLoading: true, albumsLoading: true,
+    onPlayRecentSong: () => {}, onOpenAlbum: () => {}, onLibrary: () => {} };
+  const pending = HomePane(props).props.children;
+  const slot = pending.findIndex((child: Node) => child?.props?.label === 'Loading music shelf');
+  const link = pending.findIndex((child: Node) => child?.props?.children?.props?.title === 'Your library');
+  assert.ok(slot >= 0 && slot + 1 === link);
+  assert.ok(findElement(pending, node => node.props.label === 'Loading library songs'));
+  const settled = HomePane({ ...props, loading: false, recentLoading: false, albumsLoading: false });
+  assert.equal(findElement(settled, node => node.type === 'LoadingRegion'), undefined);
+  assert.ok(findElement(settled, node => node.props.label === 'Open your library'));
+});
+
+test('Music keeps playable data during refresh, and startup and pending cards reserve the resolved shelf height', () => {
+  for (const [width, fontScale] of [[390, 1], [768, 1.5]]) {
+    const { HomePane, MusicStartupSkeleton } = musicHomeFixture(width, fontScale);
+    const played: string[] = [];
+    const track = { id: 'track', title: 'A song', artist: 'Artist' };
+    const props = { recentLoading: true, albumsLoading: true, loading: true, recentSongs: [track], tracks: [track],
+      albums: [{ id: 'album', title: 'An album', artist: 'Artist' }], onPlayRecentSong: (id: string) => played.push(id),
+      onPlayTrack: () => {}, onOpenAlbum: () => {} };
+    const loaded = HomePane(props);
+    assert.equal(findElement(loaded, node => node.type === 'LoadingRegion'), undefined);
+    const card = findElement(loaded, node => node.props.accessibilityLabel === 'Play A song, Artist');
+    card.props.onPress();
+    assert.deepEqual(played, ['track']);
+    const cardStyle = Object.assign({}, ...card.props.style);
+    assert.equal(cardStyle.width, 148);
+    for (const empty of [MusicStartupSkeleton(), HomePane({ ...props, recentSongs: [], albums: [], tracks: [] })]) {
+      const preview = findElement(empty, node => typeof node.type === 'function' && node.type.name === 'ShelfShapes');
+      const shapes = preview.type(preview.props);
+      const first = findElement(shapes, node => node.type === 'View' && Array.isArray(node.props.style)
+        && node.props.style.some((value: Record<string, number>) => value.minHeight === cardStyle.minHeight));
+      assert.ok(first);
+      assert.equal(Object.assign({}, ...first.props.style).width, cardStyle.width);
+      assert.equal(findElement(shapes, node => node.props.onPress), undefined);
+    }
+    const albumsArrivedFirst = HomePane({ ...props, recentSongs: [], albumsLoading: false });
+    assert.ok(findElement(albumsArrivedFirst, node => node.props.label === 'Loading music shelf'));
+    assert.equal(findElement(albumsArrivedFirst, node => node.props.accessibilityLabel === 'Open album An album'), undefined);
+    const withAlbum = HomePane({ ...props, recentSongs: [], recentLoading: false });
+    assert.ok(findElement(withAlbum, node => node.props.accessibilityLabel === 'Open album An album'));
+    assert.equal(findElement(withAlbum, node => node.type === 'LoadingRegion'), undefined);
+  }
+});
+
 function playerFixture(fontScale = 1) {
   const colors = palettes.cyberpunk.colors;
   return load('./Player.tsx', {

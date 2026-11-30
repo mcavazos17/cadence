@@ -1,5 +1,7 @@
 # Cadence mobile: implementation handoff
 
+**Android build 46.** Cold launch shows the Music layout while the saved connection restores, with Downloads still available. Music reserves space for the recent or album shelf above Your library. Podcasts reserves room for subscriptions and episode previews. Audiobooks shows the grid as soon as titles arrive and reserves the resume card while saved positions load. The placeholders use each theme's surface colors and stay still with reduced motion.
+
 **Android build 45.** When a car connects during phone playback, the media browser sends the current title, playback position and available controls before delivering its first session token. A controller can open Now Playing without first requesting a library folder. Connecting leaves the current song playing.
 
 **Installing a Drive build for Android Auto.** On the phone, search Settings for **Android Auto**. At the bottom, tap **Version** to expand it, tap **Version and permission info** ten times, and accept the developer prompt. Open **⋮ → Developer settings → Unknown sources** and enable it. Return to **Customize launcher** and make sure Cadence is selected. Reconnect the parked car and open Cadence from the car launcher once. Use Android Auto's dashboard to see media beside Maps. [Sideloaded media apps](https://developer.android.com/training/cars/testing#unknown-sources) · [Dashboard and quick controls](https://support.google.com/androidauto/answer/6348063)

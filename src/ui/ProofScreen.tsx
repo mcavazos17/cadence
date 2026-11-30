@@ -10,7 +10,7 @@ import {
   ScrollView, StatusBar, StyleSheet, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { usePathname } from 'expo-router';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PlaybackSnapshot, QueueItem } from '../contracts/playback';
 import { ActionButton, Artwork, durationLabel, IconButton, Label, Notice, Title } from './components';
 import { CadenceMark, Icon, type IconName } from './Icons';
@@ -23,7 +23,7 @@ import { LibraryBrowser, type LibraryBrowserNavigation } from './LibraryBrowser'
 import { SpokenBrowser, type SpokenBrowserActions } from './SpokenBrowser';
 import type { ListeningPresentation } from '../listening/use-spoken-progress';
 import type { Album } from '../session/catalog';
-import { HomePane, mediaSections as destinations, type LibraryKind } from './HomePane';
+import { HomePane, MusicStartupSkeleton, mediaSections as destinations, type LibraryKind } from './HomePane';
 
 import { PlaybackOptions } from './PlaybackOptions';
 
@@ -32,6 +32,7 @@ export type ToolPage = 'downloads' | 'saved' | 'liked' | 'weekly' | 'imports';
 type ActionResult = void | Promise<void>;
 
 export interface ProofScreenProps {
+  libraryScope?: string;
   onPlayImported?: (trackId: string, assetId: string) => Promise<void>;
   onViewImported?: (trackId: string) => Promise<void>;
   onMusicCredit?: (item: QueueItem, credit: 'artist' | 'album') => Promise<void>;
@@ -46,6 +47,9 @@ export interface ProofScreenProps {
   catalog: {
     tracks: readonly QueueItem[];
     homeSongs?: readonly QueueItem[];
+    homeLoading?: boolean;
+    recentLoading?: boolean;
+    albumsLoading?: boolean;
     recentSongs?: readonly QueueItem[];
     onPlayRecentSong?: (id: string) => ActionResult;
     onPlayHomeSong?: (id: string) => ActionResult;
@@ -77,6 +81,9 @@ export interface ProofScreenProps {
 
 // Keep tab scroll and navigation state while avoiding offscreen reconciliation on player updates.
 const LibraryPanel = memo(function LibraryPanel({ visible, children }: { visible: boolean; children: React.ReactNode }) {
+  const [visited, setVisited] = useState(visible);
+  useEffect(() => { if (visible && !visited) setVisited(true); }, [visible, visited]);
+  if (!visible && !visited) return null;
   return <View style={[styles.page, !visible && styles.hidden]}>{children}</View>;
 }, (previous, next) => !previous.visible && !next.visible);
 
@@ -87,6 +94,11 @@ export function ProofScreen(props: ProofScreenProps) {
   const { colors, appearance } = useCadenceTheme();
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const screenStyle = [styles.root, {
+    backgroundColor: colors.background,
+    paddingTop: insets.top, paddingBottom: insets.bottom,
+    paddingLeft: insets.left, paddingRight: insets.right,
+  }];
   const railWidth = mediaRailWidth(Math.max(0, width - insets.left - insets.right), fontScale);
   const expanded = !!railWidth;
   const focused = usePathname() === '/';
@@ -241,17 +253,21 @@ export function ProofScreen(props: ProofScreenProps) {
   const showLibrary = props.connection.phase === 'connected'
     || (props.connection.phase !== 'approval' && (props.catalog.tracks.length > 0 || !!current));
 
-  if (props.connection.phase === 'restoring') return <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
+  if (props.connection.phase === 'restoring') return <View style={screenStyle}>
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
-    <View style={styles.restore}><CadenceMark size={50} color={colors.accent} /><Title>Cadence</Title><ActivityIndicator color={colors.accent} accessibilityLabel="Restoring your connection" /><Label tone="secondary">Getting your library ready…</Label>{props.downloads ? <ActionButton label="Open Downloads" secondary onPress={props.downloads.open} /> : null}</View>
-  </SafeAreaView>;
+    <View style={[styles.brandBar, { borderBottomColor: colors.border }]}><View style={styles.brand}>
+      <CadenceMark size={26} /><Label style={styles.brandName}>Music</Label>
+    </View></View>
+    <View style={styles.page}><MusicStartupSkeleton /></View>
+    {props.downloads && <View style={styles.restoreDownloads}><ActionButton label="Open Downloads" secondary onPress={props.downloads.open} /></View>}
+  </View>;
 
-  if (!showLibrary) return <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right', 'bottom']}>
+  if (!showLibrary) return <View style={screenStyle}>
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
     <ConnectionForm connection={props.connection} onConnect={url => run(() => props.onConnect(url))} onEnroll={(code, name) => run(() => props.onEnroll(code, name))} onCancelApproval={() => run(props.onDisconnect)} onDiscoverPodcasts={props.onDiscoverPodcasts} onDownloads={props.downloads?.open} actionError={actionError} />
-  </SafeAreaView>;
+  </View>;
 
-  return <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]} edges={['top', 'left', 'right', 'bottom']}>
+  return <View style={screenStyle}>
     {props.browser?.musicRequests?.scopeKey && props.onPlayImported && props.onViewImported ? <SharedMusic
       key={props.browser.musicRequests.scopeKey} scope={props.browser.musicRequests.scopeKey} refresh={refresh}
       manualVideoUrl={manualImport?.scope === importScope ? manualImport?.url : undefined}
@@ -283,12 +299,12 @@ export function ProofScreen(props: ProofScreenProps) {
           action={playbackRecoveryLabel ? refresh : undefined} actionLabel={playbackRecoveryLabel} /></View> : null}
         {props.connection.phase !== 'connected' && !(inMore && category === 'Server connection') ? <View style={styles.banner}><Notice message={props.connection.message || 'Can’t reach your server. Your library stays here while you reconnect.'} action={refresh} actionLabel="Try again" /></View> : null}
         <View style={[styles.page, !!tool && styles.hidden]}><MotionScene variant="media" direction={direction} style={styles.page} destination={tab}>
-        <LibraryPanel visible={section === 'home' && !tool}><HomePane recentSongs={props.catalog.recentSongs} onPlayRecentSong={props.catalog.onPlayRecentSong ? id => void run(() => props.catalog.onPlayRecentSong!(id)) : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.loading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? album => { setSection('library'); setLibraryKind('music'); setVisited(value => ({ ...value, library: true })); void run(() => props.browser!.onBrowse({ kind: 'albumTracks', id: album.id }, album.title)); } : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
+        <LibraryPanel visible={section === 'home' && !tool}><HomePane recentSongs={props.catalog.recentSongs} onPlayRecentSong={props.catalog.onPlayRecentSong ? id => void run(() => props.catalog.onPlayRecentSong!(id)) : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.homeLoading ?? props.catalog.loading} recentLoading={props.catalog.recentLoading} albumsLoading={props.catalog.albumsLoading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? album => { setSection('library'); setLibraryKind('music'); setVisited(value => ({ ...value, library: true })); void run(() => props.browser!.onBrowse({ kind: 'albumTracks', id: album.id }, album.title)); } : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
         <View style={[styles.page, section !== 'library' && section !== 'search' && styles.hidden]}>
           <LibraryPanel visible={(section === 'library' || section === 'search') && libraryKind === 'music' && !tool}>{props.browser
             ? <LibraryBrowser {...props.browser} artistBackInHeader={artistDetail} onPlayArtist={props.browser.onPlayArtist ? (id, shuffle) => run(() => props.browser!.onPlayArtist!(id, shuffle)) : undefined} initialSearchSection={searchSection} onOpenRequests={() => search(true)} searchMode={section === 'search'} currentId={current?.id} playing={props.playback.snapshot.status === 'playing'} onPlay={playTrack} onRefresh={refresh} onLoadMore={more} onDownload={props.downloads?.available ? props.downloads.enqueue : undefined} onOpenDownloads={props.downloads && (() => openTool('downloads'))} onOpenSaved={props.savedMusic && (() => openTool('saved'))} onSave={props.savedMusic && (id => openTool('saved', id))} />
             : <LibraryPane catalog={props.catalog} currentId={current?.id} playing={props.playback.snapshot.status === 'playing'} onPlay={playTrack} onRefresh={refresh} onLoadMore={more} />}</LibraryPanel>
-          {(['books', 'podcasts'] as const).map(kind => visited[kind] ? <View key={kind} style={[styles.page, libraryKind !== kind && styles.hidden]}>{props.spoken ? <SpokenBrowser kind={kind} onExitRequests={exitBookRequests} onDetailChange={onSpokenDetail} active={focused && !tool && section === 'library' && libraryKind === kind} searchSignal={signals[kind]} requestsSignal={kind === 'books' ? signals.requests : undefined} actions={{ ...props.spoken, openDownloads: props.downloads && (() => openTool('downloads')), checkServer: refresh }} /> : <View style={styles.banner}><Notice message={`${kind === 'books' ? 'Audiobooks' : 'Podcasts'} need an updated Cadence Server. Your existing music library remains available.`} action={refresh} actionLabel="Check server again" />{props.downloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={props.downloads.open} /> : null}</View>}</View> : null)}
+          {(['books', 'podcasts'] as const).map(kind => visited[kind] ? <LibraryPanel key={kind + (props.libraryScope ?? '')} visible={section === 'library' && libraryKind === kind && !tool}>{props.spoken ? <SpokenBrowser kind={kind} onExitRequests={exitBookRequests} onDetailChange={onSpokenDetail} active={focused && !tool && section === 'library' && libraryKind === kind} searchSignal={signals[kind]} requestsSignal={kind === 'books' ? signals.requests : undefined} actions={{ ...props.spoken, openDownloads: props.downloads && (() => openTool('downloads')), checkServer: refresh }} /> : <View style={styles.banner}><Notice message={`${kind === 'books' ? 'Audiobooks' : 'Podcasts'} need an updated Cadence Server. Your existing music library remains available.`} action={refresh} actionLabel="Check server again" />{props.downloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={props.downloads.open} /> : null}</View>}</LibraryPanel> : null)}
         </View>
         {inMore && !category && <ScrollView contentContainerStyle={[styles.moreContent, expanded && styles.moreWide]}>
           <View style={styles.moreGroup}>
@@ -328,7 +344,7 @@ export function ProofScreen(props: ProofScreenProps) {
         </SheetScrollView>
     </GlassSheet>
     <PlayerModal onSave={props.savedMusic && (id => { setPlayerOpen(false); openTool('saved', id); })} onDownload={props.downloads?.available ? id => void run(() => props.downloads!.enqueue(id)) : undefined} onCredit={openCredit} visible={playerOpen} onClose={() => setPlayerOpen(false)} snapshot={props.playback.snapshot} commands={commands} book={props.listening?.book} chapter={props.listening?.chapter} bookmarks={props.listening?.bookmarks} onMarkComplete={props.listening?.markComplete ? () => run(props.listening!.markComplete!) : undefined} />
-  </SafeAreaView>;
+  </View>;
 }
 
 function ConnectionForm({ connection, onConnect, onEnroll, onCancelApproval, onDownloads, onDiscoverPodcasts, actionError }: {
@@ -472,7 +488,7 @@ const styles = StyleSheet.create({
   menuLabel: { fontWeight: '600' },
   page: { flex: 1, minHeight: 0 }, hidden: { display: 'none' }, libraryBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginBottom: 4 },
   mediaKinds: { flexDirection: 'row', marginHorizontal: 20, gap: 4, marginBottom: 8 }, mediaKind: { flex: 1, minHeight: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  root: { flex: 1 }, restore: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 22, padding: 24 },
+  root: { flex: 1 }, restoreDownloads: { paddingHorizontal: 18, paddingVertical: 8 },
   appBody: { flex: 1, flexDirection: 'row' }, mainPane: { flexGrow: 0, flexShrink: 0, minWidth: 0 }, singlePane: { flex: 1, flexGrow: 1 },
   brandBar: { borderBottomWidth: StyleSheet.hairlineWidth, paddingHorizontal: 14, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   brand: { flexDirection: 'row', gap: 8, alignItems: 'center' }, brandName: { fontSize: 23, lineHeight: 30, fontWeight: '700', letterSpacing: -.7 },

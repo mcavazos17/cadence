@@ -13,6 +13,7 @@ function find(tree: Node, predicate: (props: Record<string, any>, node: Node) =>
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 function fixture(capabilities: string[] = []) {
   const slots: any[] = []; let cursor = 0, refreshes = 0; const opened: any[] = [], requests: string[] = [];
+  let directory = capabilities.includes('podcast-rss') || capabilities.includes('spoken-collections') ? 'unvisited' : 'open';
   const data = new PodcastLandingData(async path => { requests.push(path); return { items: [] }; });
   data.refreshFeeds = async () => { refreshes++; };
   const hooks = {
@@ -23,6 +24,7 @@ function fixture(capabilities: string[] = []) {
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' }, './Motion': { MotionPressable: 'MotionPressable' },
+    './LoadingSkeleton': { SkeletonBlock: 'SkeletonBlock', SkeletonGroup: 'SkeletonGroup' },
     'react-native': { Platform: { OS: 'android' }, ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'ScrollView', 'TextInput', 'View'].map(n => [n, n])), StyleSheet: { create: (v: any) => v, hairlineWidth: 1 } },
     './components': Object.fromEntries(['ActionButton', 'IconButton', 'Label', 'Notice', 'Title'].map(n => [n, n])),
     '../podcasts/starter-directory': { defaultPodcast, starterPodcasts }, '../podcasts/covers': { starterCovers: {} }, './DirectoryCover': { DirectoryCover: 'DirectoryCover' },
@@ -33,9 +35,11 @@ function fixture(capabilities: string[] = []) {
   const module = { exports: {} as { PodcastLanding: (props: any) => Node } };
   const code = ts.transpileModule(readFileSync(new URL('./PodcastLanding.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
-  return { data, render: () => { cursor = 0; return module.exports.PodcastLanding({ data, capabilities, onOpen: (entry: any) => opened.push(entry), onEpisode: () => undefined, onImport: () => undefined, onCheckServer: async () => undefined }); }, setCapabilities: (value: string[]) => { capabilities = value; }, refreshes: () => refreshes, opened, requests };
+  return { data, render: () => { cursor = 0; return module.exports.PodcastLanding({ data, directory, capabilities,
+    onDirectoryChange: (open: boolean) => { if (open) directory = 'open'; else if (directory === 'open') directory = 'closed'; },
+    onOpen: (entry: any) => opened.push(entry), onEpisode: () => undefined, onImport: () => undefined, onCheckServer: async () => undefined }); }, setCapabilities: (value: string[]) => { capabilities = value; }, refreshes: () => refreshes, opened, requests };
 }
-test('actual podcast landing always shows directory; selecting a starter on music-only server does not subscribe', async () => {
+test('a music-only server opens discovery by default and selecting a starter does not subscribe', async () => {
   const f = fixture();
   const directory = find(f.render(), (_p, node) => node.type === 'PodcastDirectory');
   directory.props!.onSelect({ title: 'A verified starter', publisher: 'Publisher', feedUrl: 'https://publisher.example/feed?format=rss' });
@@ -52,6 +56,7 @@ test('custom RSS address survives a capability upgrade without automatic subscri
 });
 test('successful subscription refreshes metadata and opens only the canonical returned show ID', async () => {
   const f = fixture(['podcast-rss', 'feed-subscriptions']);
+  find(f.render(), p => p.accessibilityLabel === 'Discover shows').props!.onPress();
   find(f.render(), (_p, node) => node.type === 'PodcastDirectory').props!.onSelect({ title: 'Selected show', publisher: 'Publisher', feedUrl: 'https://publisher.example/show' });
   const form = find(f.render(), (_p, node) => node.type === 'FeedSubscription');
   assert.equal(form.props!.initialTitle, 'Selected show'); assert.equal(f.opened.length, 0);
@@ -60,17 +65,21 @@ test('successful subscription refreshes metadata and opens only the canonical re
   find(f.render(), p => p.actionLabel === 'Open show' && p.action).props!.action();
   assert.equal(f.opened[0].id, feedId); assert.equal(f.opened[0].kind, 'feed'); assert.equal(f.opened[0].title, 'Selected show');
 });
-test('discovery has a back action that returns to subscriptions and lets the listener reopen discovery', () => {
-  const f = fixture();
+test('the library mounts discovery only when opened and retains its scroll view while closed', () => {
+  const f = fixture(['podcast-rss']);
+  const first = f.render();
+  assert.equal(walk(first).some(node => node.type === 'PodcastDirectory'), false);
+  find(first, p => p.accessibilityLabel === 'Discover shows').props!.onPress();
   find(f.render(), p => p.label === 'Back to my podcasts').props!.onPress();
   const screen = f.render();
-  assert.ok(find(screen, p => p.style?.display === 'none' && walk(p.children).some(node => node.type === 'PodcastDirectory')));
-  assert.equal(f.data.section, 'library');
-  find(screen, p => p.label === 'Discover shows').props!.onPress();
-  assert.equal(f.data.section, 'discover');
+  const hidden = find(screen, p => p.accessibilityElementsHidden && p.pointerEvents === 'none' && walk(p.children).some(node => node.type === 'PodcastDirectory'));
+  assert.equal(hidden.props!.children.type, 'ScrollView');
+  find(screen, p => p.accessibilityLabel === 'Discover shows').props!.onPress();
+  assert.ok(find(f.render(), p => p.pointerEvents === 'auto' && walk(p.children).some(node => node.type === 'PodcastDirectory')));
 });
 test('the default publisher feed is offered for explicit confirmation in an empty library', () => {
   const f = fixture(['podcast-rss', 'feed-subscriptions']);
+  f.data.getSnapshot().feeds.loaded = true;
   const initial = f.render();
   find(initial, p => p.accessibilityLabel === 'Explore ' + defaultPodcast.title).props!.onPress();
   const form = find(f.render(), (_p, n) => n.type === 'FeedSubscription');
@@ -81,13 +90,33 @@ test('the default publisher feed is offered for explicit confirmation in an empt
 test('a subscribed listener sees their shelf and latest episodes before imported shows', () => {
   const f = fixture(['podcast-rss', 'spoken-collections']);
   const state = f.data.getSnapshot();
+  state.feeds.loaded = true;
   state.feeds.items = [{ id: feedId, title: 'Subscribed example', kind: 'feed' }];
   const screen = f.render();
-  assert.equal(f.data.section, 'library');
   const list = walk(screen);
   const shelf = list.findIndex(n => n.props?.title === 'Subscriptions');
   const latest = list.findIndex(n => n.props?.children === 'Latest episodes');
   const imports = list.findIndex(n => n.props?.title === 'Imported shows');
   assert.ok(shelf >= 0 && latest > shelf && imports > latest);
   assert.equal(list.some(n => n.props?.accessibilityLabel === 'Explore ' + defaultPodcast.title), false);
+});
+
+test('the first podcast library render reserves the show shelf and two episode rows before configuration', () => {
+  const f = fixture(['podcast-rss', 'spoken-collections']);
+  const tree = f.render();
+  const shelf = find(tree, p => p.title === 'Subscriptions');
+  const renderShelf = shelf.type as (props: any) => Node;
+  assert.ok(find(renderShelf(shelf.props), (p, n) => n.type === 'SkeletonGroup' && p.label === 'Loading subscriptions'));
+  const placeholders = find(tree, (p, n) => n.type === 'SkeletonGroup' && p.label === 'Loading latest episodes');
+  assert.equal(placeholders.props!.children.length, 2);
+  assert.equal(walk(tree).some(n => n.props?.accessibilityLabel === 'Explore ' + defaultPodcast.title), false);
+  assert.equal(walk(tree).some(n => typeof n.props?.children === 'string' && n.props.children.startsWith('These shows do not have episodes')), false);
+
+  const state = f.data.getSnapshot();
+  const feed = { id: feedId, title: 'News', kind: 'feed' as const };
+  state.feeds = { items: [feed], loaded: true, loading: false };
+  state.recent = { items: [{ feed, episode: { ...feed, kind: 'episode', title: 'Today' } }], checked: 1, failed: [], loading: true };
+  const refreshing = f.render();
+  assert.ok(find(refreshing, p => p.accessibilityLabel === 'Open Today from News'));
+  assert.equal(walk(refreshing).some(n => n.type === 'SkeletonGroup' || n.type === 'ActivityIndicator'), false);
 });

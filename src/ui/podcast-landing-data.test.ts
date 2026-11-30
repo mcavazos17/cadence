@@ -31,6 +31,7 @@ test('episode previews request only metadata for four feeds with two in flight, 
   });
   data.configure(true, false); await tick(); assert.equal(active, 2); assert.equal(data.getSnapshot().recent.checked, 4);
   pending.splice(0).forEach(resolve => resolve()); await tick(); assert.equal(active, 2);
+  assert.equal(data.getSnapshot().recent.items.length, 0, 'new rows appear together in their final order');
   pending.splice(0).forEach(resolve => resolve()); await tick();
   assert.equal(data.getSnapshot().recent.items.length, 8); assert.equal(paths.length, 5); assert.equal(peak, 2);
   assert.equal(data.getSnapshot().recent.loading, false);
@@ -38,6 +39,25 @@ test('episode previews request only metadata for four feeds with two in flight, 
   assert.equal(data.getSnapshot().recent.checked, 6); assert.equal(data.getSnapshot().recent.items.length, 12);
   const before = paths.length; data.moreRecent(); await tick(); assert.equal(paths.length, before);
   assert.ok(paths.every(path => !/identity|stream|download/.test(path)));
+});
+test('refresh and revisits keep resolved podcasts visible until their replacement batch is ready', async () => {
+  const completed: (() => void)[] = [], paths: string[] = [];
+  let version = 10;
+  const data = new PodcastLandingData(async path => {
+    paths.push(path);
+    if (path === '/podcasts/feeds') return feedPage(1);
+    return new Promise(resolve => completed.push(() => resolve(episodes(id(1), version))));
+  });
+  data.configure(true, false); await tick(); completed.shift()!(); await tick();
+  const first = data.getSnapshot().recent.items;
+  data.configure(true, false); await tick();
+  assert.equal(paths.length, 2);
+  assert.equal(data.getSnapshot().recent.items, first);
+  version = 20; await data.refreshFeeds(); await tick();
+  assert.equal(data.getSnapshot().feeds.loaded, true);
+  assert.deepEqual(data.getSnapshot().recent.items, first);
+  completed.shift()!(); await tick();
+  assert.deepEqual(data.getSnapshot().recent.items.map(item => item.episode.id), [id(22), id(21)]);
 });
 test('failed preview retries by feed identity and does not erase successful previews', async () => {
   let failing = true;

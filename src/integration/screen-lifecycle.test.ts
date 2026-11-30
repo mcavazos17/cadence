@@ -174,6 +174,26 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
   };
 }
 
+test('Music shelves settle independently when history is unavailable and the album collection is empty', async () => {
+  const f = harness(['device-sessions', 'music-collections']);
+  await f.start();
+  const history = deferred<Response>(), albums = deferred<Response>();
+  f.handlers.set('/history', () => history.promise);
+  f.handlers.set('/albums', () => albums.promise);
+  await f.enroll(originA);
+  await f.settle();
+  assert.equal(f.render().catalog.recentLoading, true);
+  assert.equal(f.render().catalog.albumsLoading, true);
+  assert.equal(f.render().catalog.homeLoading, false);
+  history.resolve(json({}, 503));
+  await f.settle();
+  assert.equal(f.render().catalog.recentLoading, false);
+  assert.equal(f.render().catalog.albumsLoading, true);
+  albums.resolve(json({ items: [], total: 0 }));
+  await f.settle();
+  assert.equal(f.render().catalog.albumsLoading, false);
+});
+
 test('import receipt plays the exact asset first and keeps the distinct upcoming music with its exact asset', async () => {
   const f = harness(); await f.enroll(originA);
   const importedAsset = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';

@@ -1,13 +1,13 @@
 import { parseSpoken, spokenPath, type SpokenEntry } from '../session/spoken';
 
-export interface PodcastListState { items: readonly SpokenEntry[]; loading: boolean; error?: string; next?: string }
+export interface PodcastListState { items: readonly SpokenEntry[]; loaded: boolean; loading: boolean; error?: string; next?: string }
 export interface RecentPodcast { feed: SpokenEntry; episode: SpokenEntry }
 export interface PodcastLandingSnapshot {
   feeds: PodcastListState;
   shows: PodcastListState;
   recent: { items: readonly RecentPodcast[]; loading: boolean; checked: number; failed: readonly string[] };
 }
-const empty = (): PodcastLandingSnapshot => ({ feeds: { items: [], loading: false }, shows: { items: [], loading: false }, recent: { items: [], loading: false, checked: 0, failed: [] } });
+const empty = (): PodcastLandingSnapshot => ({ feeds: { items: [], loaded: false, loading: false }, shows: { items: [], loaded: false, loading: false }, recent: { items: [], loading: false, checked: 0, failed: [] } });
 const BATCH_FEEDS = 4;
 /** Three independent, bounded metadata lanes. No media identity/stream endpoint
  * is requested here: those may materialize audio in the server cache. */
@@ -24,14 +24,16 @@ export class PodcastLandingData {
   private jobs: { feed: SpokenEntry; revision: number; generation: number }[] = [];
   private activeRecent = 0;
   private pending = new Set<string>();
+  private batchItems = new Map<string, RecentPodcast>();
+  private batchFailed = new Set<string>();
   scrollOffset = 0;
-  section: 'discover' | 'library' = 'library';
   constructor(private request: (path: string) => Promise<unknown>) {}
   getSnapshot = () => this.state;
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   private publish(state: PodcastLandingSnapshot) { this.state = state; for (const listener of this.listeners) listener(); }
   clear() {
-    ++this.generation; ++this.recentRevision; this.configured = undefined; this.jobs = []; this.pending.clear(); this.scrollOffset = 0; this.section = 'library';
+    ++this.generation; ++this.recentRevision; this.configured = undefined; this.jobs = []; this.pending.clear(); this.scrollOffset = 0;
+    this.batchItems.clear(); this.batchFailed.clear(); this.rss = false; this.imported = false;
     this.publish(empty());
   }
   configure(rss: boolean, imported: boolean) {
@@ -49,8 +51,11 @@ export class PodcastLandingData {
       const page = parseSpoken(await this.request('/podcasts/feeds'), { kind: 'feeds' });
       if (generation !== this.generation || revision !== this.feedsRevision) return;
       ++this.recentRevision; this.jobs = []; this.pending.clear();
-      this.publish({ ...this.state, feeds: { items: page.items, loading: false }, recent: { items: [], loading: false, checked: 0, failed: [] } });
-      this.moreRecent();
+      const feeds = page.items.slice(0, BATCH_FEEDS);
+      const ids = new Set(feeds.map(feed => feed.id));
+      const items = this.state.recent.items.filter(item => ids.has(item.feed.id));
+      this.enqueue(feeds, { ...this.state, feeds: { items: page.items, loaded: true, loading: false },
+        recent: { items, loading: false, checked: feeds.length, failed: [] } });
     } catch {
       if (generation === this.generation && revision === this.feedsRevision) this.publish({ ...this.state, feeds: { ...this.state.feeds, loading: false, error: 'Your subscriptions could not be loaded.' } });
     }
@@ -67,7 +72,7 @@ export class PodcastLandingData {
       if (generation !== this.generation || revision !== this.showsRevision) return;
       if (after && page.next === after) throw Error('Repeated page');
       const items = more ? [...new Map([...this.state.shows.items, ...page.items].map(item => [item.id, item])).values()] : page.items;
-      this.publish({ ...this.state, shows: { items, next: page.next, loading: false } });
+      this.publish({ ...this.state, shows: { items, next: page.next, loaded: true, loading: false } });
     } catch {
       if (generation === this.generation && revision === this.showsRevision) this.publish({ ...this.state, shows: { ...this.state.shows, loading: false, error: 'Your imported shows could not be loaded.' } });
     }
@@ -75,19 +80,20 @@ export class PodcastLandingData {
   moreRecent = () => {
     if (!this.rss || this.state.recent.loading) return;
     const feeds = this.state.feeds.items.slice(this.state.recent.checked, this.state.recent.checked + BATCH_FEEDS);
-    this.publish({ ...this.state, recent: { ...this.state.recent, checked: this.state.recent.checked + feeds.length } });
-    this.enqueue(feeds);
+    if (feeds.length) this.enqueue(feeds, { ...this.state, recent: { ...this.state.recent, checked: this.state.recent.checked + feeds.length } });
   };
   retryRecent = () => {
     if (this.state.recent.loading) return;
     const feeds = this.state.feeds.items.filter(feed => this.state.recent.failed.includes(feed.id));
-    this.publish({ ...this.state, recent: { ...this.state.recent, failed: [] } }); this.enqueue(feeds);
+    if (feeds.length) this.enqueue(feeds, { ...this.state, recent: { ...this.state.recent, failed: [] } });
   };
-  private enqueue(feeds: readonly SpokenEntry[]) {
+  private enqueue(feeds: readonly SpokenEntry[], state: PodcastLandingSnapshot) {
+    this.batchItems = new Map(state.recent.items.map(item => [item.episode.id, item]));
+    this.batchFailed = new Set(state.recent.failed);
     for (const feed of feeds) if (!this.pending.has(feed.id)) {
       this.pending.add(feed.id); this.jobs.push({ feed, revision: this.recentRevision, generation: this.generation });
     }
-    this.publish({ ...this.state, recent: { ...this.state.recent, loading: this.pending.size > 0 } }); this.pump();
+    this.publish({ ...state, recent: { ...state.recent, loading: this.pending.size > 0 } }); this.pump();
   }
   private pump() {
     while (this.activeRecent < 2 && this.jobs.length) {
@@ -98,14 +104,16 @@ export class PodcastLandingData {
         if (!current()) return;
         const page = parseSpoken(await this.request(`/podcasts/feeds/${job.feed.id}/episodes?take=2&offset=0`), { kind: 'episodes', id: job.feed.id });
         if (!current()) return;
-        const items = [...new Map([...this.state.recent.items, ...page.items.slice(0, 2).map(episode => ({ feed: job.feed, episode }))].map(item => [item.episode.id, item])).values()];
-        items.sort((a, b) => (Date.parse(b.episode.publishedUtc || '') || 0) - (Date.parse(a.episode.publishedUtc || '') || 0) || a.episode.id.localeCompare(b.episode.id));
-        this.publish({ ...this.state, recent: { ...this.state.recent, items } });
+        for (const [id, item] of this.batchItems) if (item.feed.id === job.feed.id) this.batchItems.delete(id);
+        for (const episode of page.items.slice(0, 2)) this.batchItems.set(episode.id, { feed: job.feed, episode });
       }).catch(() => {
-        if (current()) this.publish({ ...this.state, recent: { ...this.state.recent, failed: [...new Set([...this.state.recent.failed, job.feed.id])] } });
+        if (current()) this.batchFailed.add(job.feed.id);
       }).finally(() => {
         --this.activeRecent;
-        if (current()) { this.pending.delete(job.feed.id); this.publish({ ...this.state, recent: { ...this.state.recent, loading: this.pending.size > 0 } }); }
+        if (current() && this.pending.delete(job.feed.id) && !this.pending.size) {
+          const items = [...this.batchItems.values()].sort((a, b) => (Date.parse(b.episode.publishedUtc || '') || 0) - (Date.parse(a.episode.publishedUtc || '') || 0) || a.episode.id.localeCompare(b.episode.id));
+          this.publish({ ...this.state, recent: { ...this.state.recent, items, failed: [...this.batchFailed], loading: false } });
+        }
         this.pump();
       });
     }
