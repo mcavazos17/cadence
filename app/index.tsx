@@ -420,10 +420,14 @@ export default function Cadence() {
     } finally { if (operation.current === id) operation.current = undefined; }
   }
 
+  const refreshAfterReview = useCallback(() => {
+    setShelfRevision(value => value + 1);
+    void load();
+  }, [load]);
   return <ProofScreen libraryScope={scopeKey} renderTool={(page, close, open, trackId) => {
     if (page === 'downloads') return <DownloadsScreen embedded onBack={close} />;
     if (page === 'saved') return <SavedPane embedded target={trackId} onBack={close} onImports={() => open('imports')} />;
-    return <DiscoveryPane key={page} view={page} embedded onBack={close} />;
+    return <DiscoveryPane key={page} view={page} embedded onBack={close} onImported={refreshAfterReview} />;
   }} onDiscoverPodcasts={() => router.push('/discover-podcasts')} connection={connection} catalog={{ tracks,
     recentSongs, recentLoading: !!scopeKey && hasHistory && recentShelf?.scope !== scopeKey,
     albumsLoading: !!scopeKey && albumShelf?.scope !== scopeKey,

@@ -40,7 +40,7 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
       useWindowDimensions: () => size, Linking: {openURL: async (url: string) => { opened.push(url); }}},
     'react-native-safe-area-context': {}, '../session/discovery-wire': {savedTracksId},
     './discovery-browser': {DiscoveryBrowser, likedSongLink}, './theme': {useCadenceTheme: () => ({colors: palettes.dark.colors})},
-    './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {},
+    './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {}, './SpotifyLikesReview': {},
   });
   const url = 'https://open.spotify.com/track/0123456789012345678901';
   for (const [width, fontScale, stacked] of [[390, 1, false], [390, 2, true], [320, 1, true]] as const) {
@@ -59,6 +59,46 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
     await link.props.onPress();
   }
   assert.deepEqual(opened, [url, url, url]);
+});
+
+test('Liked Songs opens All songs, exposes Missing on supported servers and returns from the review', () => {
+  let cursor = 0;
+  const state: any[] = [];
+  const reviewApi = { list: () => { throw new Error('Reviews only load after opening Missing'); } };
+  const ui = load('./DiscoveryLibrary.tsx', {
+    react: { useState: (initial: any) => {
+      const slot = cursor++;
+      if (slot >= state.length) state.push(typeof initial === 'function' ? initial() : initial);
+      return [state[slot], (value: any) => { state[slot] = value; }];
+    }, useCallback: (fn: any) => fn, useEffect() {}, useRef: (value: any) => ({ current: value }),
+    useSyncExternalStore: (_: unknown, get: () => unknown) => get() },
+    'react-native': { View: 'View', FlatList: 'FlatList', StyleSheet: { create: (v: any) => v },
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+    'react-native-safe-area-context': {}, '../session/discovery-wire': { savedTracksId },
+    './discovery-browser': { DiscoveryBrowser, likedSongLink }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },
+    './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {}, './SpotifyLikesReview': { SpotifyLikesReview: 'Reviews' },
+  });
+  function render(enabled: boolean) {
+    cursor = 0;
+    return ui.DiscoveryLibrary({ initial: 'liked', supported: true, actions: { enabled: false }, reviewApi: enabled ? reviewApi : undefined });
+  }
+  function header(tree: any) {
+    const collection = findElement(tree, node => node.type?.name === 'Collection');
+    return findElement(collection.type(collection.props), node => node.type === 'FlatList').props.ListHeaderComponent;
+  }
+  function tab(tree: any, name: string) {
+    return findElement(tree, n => n.props.accessibilityRole === 'radio' && !!findElement(n.props.children, c => c.props.children === name));
+  }
+  let filters = header(render(false));
+  assert.equal(tab(filters, 'All songs').props.accessibilityState.checked, true);
+  assert.equal(tab(filters, 'Missing'), undefined);
+  filters = header(render(true));
+  assert.equal(tab(filters, 'Playable in Cadence').props.accessibilityState.checked, false);
+  tab(filters, 'Missing').props.onPress();
+  const reviews = findElement(render(true), n => n.type === 'Reviews');
+  assert.equal(reviews.props.api, reviewApi);
+  reviews.props.onAllSongs();
+  assert.equal(tab(header(render(true)), 'All songs').props.accessibilityState.checked, true);
 });
 
 function musicHomeFixture(width = 390, fontScale = 1) {

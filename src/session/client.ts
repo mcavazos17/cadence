@@ -1,6 +1,7 @@
 import type { MediaQueueItem, QueueItem } from '../contracts/playback';
 import type { NativeSessionAuthority } from './authority';
 import { youtubeVideoId } from '../music-requests/youtube';
+import { recordingReviews, RECORDING_REVIEW_CAPABILITY, RECORDING_REVIEW_PATH } from './liked-review';
 import { SpokenPartUnavailable, type SpokenSelection } from './spoken';
 import { readArtworkCredit, type ArtworkCredit } from '../artwork/credit';
 import { DISCOVERY_CAPABILITY, DISCOVERY_PAGE_SIZE, MAX_DISCOVERY_PAGE_SIZE, MOOD_CAPABILITY, discoveryAcquisition, discoveryMood, discoveryPage, discoveryPlaylist, discoverySlot, discoverySuggestions, discoverySummary, discoveryWeek, moodIds, savedTracksId, validPlaylistId, type MixMood, type PlayableDiscoveryTrack } from './discovery-wire';
@@ -37,6 +38,12 @@ const messages: Record<string, string> = {
   approval_required: 'Approve this device again using a new code from your server.',
   access_denied: 'This device does not have permission to access that content.',
   rate_limited: 'Too many attempts. Wait a moment before trying again.',
+  review_unsupported: 'Update Cadence Server to review missing Liked Songs.',
+  review_not_found: 'This recording is no longer in the review queue.',
+  review_conflict: 'This review changed. Check its latest status before deciding.',
+  review_import_published: 'The audio is already saved. Retry approval of the original video to finish adding it to your library.',
+  review_search_unavailable: 'YouTube search is unavailable. Try again or paste a video link.',
+  review_rejected: 'The server could not apply that review decision.',
   shared_import_insufficient_space: 'The server needs more free space to import this file.',
   shared_youtube_unavailable: 'YouTube couldn’t provide the audio for this video. It may be private, restricted, or unavailable.',
   shared_import_tool_unavailable: 'The audio import tool is unavailable on your Cadence Server.',
@@ -115,6 +122,7 @@ export class SessionClient {
   private restoration?: { generation: number; promise: Promise<boolean> };
   private rotation?: Promise<TokenEnvelope>;
   private writes: Promise<void> = Promise.resolve();
+  readonly recordingReviews = recordingReviews((path, init) => this.accountRequest(RECORDING_REVIEW_CAPABILITY, path, init));
   constructor(private readonly transport: FetchTransport, private readonly vault: CredentialVault,
     private readonly authority?: NativeSessionAuthority) {}
   get serverOrigin() { return this.origin; }
@@ -198,7 +206,10 @@ export class SessionClient {
     const controller = new AbortController();
     // Adding a feed includes the server's first retrieval, with a 30 s publisher deadline.
     const youtubeImport = path === '/music-requests/shared/youtube';
-    const timeoutMs = youtubeImport ? 13 * 60_000 : path === '/music-requests/shared/download' ? 600000
+    const review = path.startsWith(RECORDING_REVIEW_PATH + '/') || path.startsWith(RECORDING_REVIEW_PATH + '?');
+    const approval = review && init.method === 'POST' && path.endsWith('/approve');
+    const searching = review && /\/candidates(?:\?|$)/.test(path);
+    const timeoutMs = youtubeImport || approval ? 13 * 60_000 : searching ? 45_000 : path === '/music-requests/shared/download' ? 600000
       : path === '/podcasts/subscriptions' && init.method === 'POST' ? 45000 : 15000;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -212,8 +223,13 @@ export class SessionClient {
       if (response.redirected || (response.url && new URL(response.url).origin !== context.origin)) throw new SessionError('network');
       if (response.status === 401) throw new SessionError('approval_required');
       if (response.status === 403) throw new SessionError('access_denied');
+      if (review && response.status === 404) throw new SessionError(path.startsWith(RECORDING_REVIEW_PATH + '?') ? 'review_unsupported' : 'review_not_found');
+      const reviewConflict = review && response.status === 409;
+      if (reviewConflict && !response.headers.get('content-type')?.includes('json')) throw new SessionError('review_conflict');
+      if (review && (response.status === 400 || response.status === 422)) throw new SessionError('review_rejected');
+      if (searching && response.status === 503) throw new SessionError('review_search_unavailable');
       if (response.status === 429 && !youtubeImport) throw new SessionError('rate_limited');
-      if (response.status === 507 && (youtubeImport || path === '/music-requests/shared/download')) throw new SessionError('shared_import_insufficient_space');
+      if (response.status === 507 && (youtubeImport || approval || path === '/music-requests/shared/download')) throw new SessionError('shared_import_insufficient_space');
       if (youtubeImport && response.status === 404) throw new SessionError('youtube_import_unsupported');
       if (youtubeImport && response.status === 413) throw new SessionError('shared_file_too_large');
       if (response.status === 410 && /^\/library\/changes(?:\?|$)/.test(path)) throw new SessionError('library_sync_reset');
@@ -226,13 +242,13 @@ export class SessionClient {
       if (conflict && [400, 404, 422].includes(response.status)) throw new SessionError(`${conflict}_rejected`);
       const checkAdmission = path === '/music-requests' && init.method === 'POST' && [404, 409, 503].includes(response.status);
       const checkYouTubeProblem = youtubeImport && !response.ok;
-      if (!response.ok && !checkAdmission && !checkYouTubeProblem && !(conflict && response.status === 409)) throw new SessionError('network');
+      if (!response.ok && !checkAdmission && !checkYouTubeProblem && !reviewConflict && !(conflict && response.status === 409)) throw new SessionError('network');
       if (response.status === 204) return null;
       if (conflict && response.status === 409 && !response.headers.get('content-type')?.includes('json')) {
         await response.body?.cancel(); return { errorCode: `${conflict}_conflict` };
       }
       if (checkYouTubeProblem && !response.headers.get('content-type')?.includes('json')) throw new SessionError('youtube_import_unconfirmed');
-      const maxBytes = checkAdmission || checkYouTubeProblem ? 4096 : 1024 * 1024;
+      const maxBytes = checkAdmission || checkYouTubeProblem || reviewConflict ? 4096 : 1024 * 1024;
       if (!response.headers.get('content-type')?.includes('json') || Number(response.headers.get('content-length') ?? 0) > maxBytes) throw new SessionError('invalid_response');
       if (!response.body) throw new SessionError('invalid_response');
       const reader = response.body.getReader();
@@ -251,6 +267,7 @@ export class SessionClient {
       } finally { reader.releaseLock(); }
       let value: unknown;
       try { value = JSON.parse(text); } catch { throw new SessionError('invalid_response'); }
+      if (reviewConflict) throw new SessionError(object(value).errorCode === 'recording_review_import_published' ? 'review_import_published' : 'review_conflict');
       if (checkAdmission) throw new SessionError(admissionProblem(response.status, value) ?? 'network');
       if (checkYouTubeProblem) {
         const code = object(value).errorCode;
@@ -601,7 +618,7 @@ export class SessionClient {
     const token = await this.access();
     this.check(context.generation);
     let value: unknown;
-    const conflict = capability === 'music-requests' ? undefined : 'collection';
+    const conflict = capability === 'music-requests' || capability === RECORDING_REVIEW_CAPABILITY ? undefined : 'collection';
     try { value = await this.request(path, init, token.accessToken, context, conflict); }
     catch (error) {
       if (!(error instanceof SessionError) || error.code !== 'approval_required') throw error;

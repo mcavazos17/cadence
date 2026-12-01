@@ -8,10 +8,12 @@ import { DiscoveryBrowser, discoveryQueue, likedSongLink, type DiscoveryApi, typ
 import { Icon } from './Icons';
 import { MotionPressable, MotionScene } from './Motion';
 import { SelectedReleases } from './SelectedReleases';
+import { SpotifyLikesReview } from './SpotifyLikesReview';
+import type { RecordingReviewApi } from '../session/liked-review';
 import { useCadenceTheme } from './theme';
 
 interface Props {
-  api: DiscoveryApi; initial: 'weekly' | 'imports' | 'liked'; embedded?: boolean; supported: boolean; supportsMood: boolean; actions: ReleaseRequestActions;
+  api: DiscoveryApi; reviewApi?: RecordingReviewApi; initial: 'weekly' | 'imports' | 'liked'; embedded?: boolean; supported: boolean; supportsMood: boolean; actions: ReleaseRequestActions;
   play: (tracks: PlayableDiscoveryTrack[], stillHere: () => boolean) => Promise<void>; onBack: () => void;
 }
 const moodLabels: Record<MixMood, string> = { chill: 'Chill', focus: 'Focus', energize: 'Energize' };
@@ -21,6 +23,7 @@ export function DiscoveryLibrary(props: Props) {
   const [view, setView] = useState<DiscoveryView>(() => props.initial === 'liked'
     ? { kind: 'playlist', playlist: { kind: 'savedTracks', id: savedTracksId, name: 'Liked Songs', trackCount: 0 } } : { kind: props.initial });
   const [review, setReview] = useState<SuggestedRelease>();
+  const [reviewingLikes, setReviewingLikes] = useState(false);
   const inWeek = view.kind === 'weekly' || view.kind === 'suggestions';
   const nested = view.kind === 'playlist' || view.kind === 'missing' || view.kind === 'suggestions';
   const back = useCallback(() => {
@@ -29,14 +32,15 @@ export function DiscoveryLibrary(props: Props) {
     else props.onBack();
   }, [review, nested, inWeek, props.initial, props.onBack]);
   useEffect(() => {
-    if (!props.embedded && !nested && !review) return;
+    if (reviewingLikes || (!props.embedded && !nested && !review)) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => sub.remove();
-  }, [props.embedded, nested, review, back]);
+  }, [props.embedded, nested, review, back, reviewingLikes]);
   const title = view.kind === 'playlist' ? view.playlist.name : view.kind === 'weekly' ? 'Monday Mix' : view.kind === 'mood' ? 'Mood mixes' :
     view.kind === 'imports' ? 'Spotify imports' : view.kind === 'missing' ? 'Missing music' : 'Beyond your library';
   return <SafeAreaView edges={props.embedded ? [] : undefined} style={[styles.root, { backgroundColor: colors.background }]}>
-    {review ? <SelectedReleases releases={[{ groupId: review.releaseGroupId, album: review.title, artist: review.artist, song: '' }]}
+    {reviewingLikes && props.reviewApi ? <SpotifyLikesReview api={props.reviewApi} onBack={() => setReviewingLikes(false)} onAllSongs={() => setReviewingLikes(false)} /> :
+      review ? <SelectedReleases releases={[{ groupId: review.releaseGroupId, album: review.title, artist: review.artist, song: '' }]}
       actions={props.actions} onBack={back} /> : <>
       <View style={styles.heading}><IconButton name="back" label="Go back" onPress={back} /><View style={styles.copy}><Title style={styles.title}>{title}</Title></View></View>
       {props.supported ? <MotionScene style={styles.root} destination={view.kind + (view.kind === 'mood' ? view.mood : view.kind === 'playlist' ? view.playlist.id : '')}>
@@ -53,7 +57,7 @@ export function DiscoveryLibrary(props: Props) {
             <Label tone={id === view.mood ? 'accent' : 'secondary'}>{moodLabels[id]}</Label>
           </MotionPressable>)}</View> : null}
         <Collection key={view.kind === 'playlist' ? view.playlist.id : view.kind === 'mood' ? view.mood : view.kind} view={view} api={props.api}
-          open={setView} review={setReview} requestsEnabled={props.actions.enabled} play={props.play} />
+          open={setView} review={setReview} onMissingLikes={props.reviewApi ? () => setReviewingLikes(true) : undefined} requestsEnabled={props.actions.enabled} play={props.play} />
       </MotionScene> : <View style={styles.body}><Notice message="Connect to a Cadence server with Spotify imports and weekly discovery enabled." /></View>}
     </>}
   </SafeAreaView>;
@@ -62,8 +66,9 @@ function weekLabel(date: string) {
   const stamp = new Date(date + 'T12:00:00Z');
   return Number.isNaN(stamp.valueOf()) ? date : stamp.toLocaleDateString(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
-function Collection({ api, view, open, review, requestsEnabled, play }: {
+function Collection({ api, view, open, review, onMissingLikes, requestsEnabled, play }: {
   api: DiscoveryApi; view: DiscoveryView; open: (view: DiscoveryView) => void; review: (release: SuggestedRelease) => void;
+  onMissingLikes?: () => void;
   requestsEnabled: boolean; play: Props['play'];
 }) {
   const { colors } = useCadenceTheme();
@@ -162,12 +167,16 @@ function Collection({ api, view, open, review, requestsEnabled, play }: {
           <Label style={styles.name}>{likeCount !== undefined ? likeCount.toLocaleString() + ' liked songs' : 'Liked Songs'}</Label>
         </View><Icon name="heart" color={colors.highlight} size={64} /></View>
         <View style={styles.likeFilters} accessibilityRole="radiogroup" accessibilityLabel="Filter liked songs">
-          {([{ label: 'All songs', playable: false }, { label: 'Playable in Cadence', playable: true }] as const).map(({ label, playable }) => {
-            const selected = !!state.playableOnly === playable;
+          {([
+            { label: 'All songs', icon: 'queue', selected: !state.playableOnly, press: () => void browser.selectPlayableOnly(false) },
+            { label: 'Missing', icon: 'search', selected: false, press: onMissingLikes },
+            { label: 'Playable in Cadence', icon: 'play', selected: !!state.playableOnly, press: () => void browser.selectPlayableOnly(true) },
+          ] as const).map(({ label, icon, selected, press }) => {
+            if (!press) return null;
             return <MotionPressable key={label} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-              onPress={() => void browser.selectPlayableOnly(playable)} style={[styles.likeFilter, {borderColor:selected ? colors.highlight : colors.border,
+              onPress={press} style={[styles.likeFilter, {borderColor:selected ? colors.highlight : colors.border,
                 backgroundColor:selected ? colors.soft : colors.background}]}>
-              <Icon name={playable ? 'play' : 'queue'} color={selected ? colors.highlight : colors.secondary} size={16} />
+              <Icon name={icon} color={selected ? colors.highlight : colors.secondary} size={16} />
               <Label style={styles.filterText} tone={selected ? 'primary' : 'secondary'}>{label}</Label></MotionPressable>;
           })}
         </View>
