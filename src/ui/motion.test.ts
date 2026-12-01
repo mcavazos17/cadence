@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { palettes, validTheme } from './palettes';
 import { DiscoveryBrowser, likedSongLink } from './discovery-browser';
 import { bookTimeline } from '../listening/book-timeline';
+import * as historyLabels from './spotify-history-label';
 import { savedTracksId } from '../session/discovery-wire';
 
 type Node = { type: string; props: Record<string, any> };
@@ -39,6 +40,7 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
     'react-native': {View: 'View', FlatList: 'FlatList', StyleSheet: {create: (value: any) => value},
       useWindowDimensions: () => size, Linking: {openURL: async (url: string) => { opened.push(url); }}},
     'react-native-safe-area-context': {}, '../session/discovery-wire': {savedTracksId},
+    './RediscoveryMix': {RediscoveryMix:'RediscoveryMix'}, './spotify-history-label': historyLabels,
     './discovery-browser': {DiscoveryBrowser, likedSongLink}, './theme': {useCadenceTheme: () => ({colors: palettes.dark.colors})},
     './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {}, './SpotifyLikesReview': {},
   });
@@ -75,6 +77,7 @@ test('Liked Songs opens All songs, exposes Missing on supported servers and retu
     'react-native': { View: 'View', FlatList: 'FlatList', StyleSheet: { create: (v: any) => v },
       useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     'react-native-safe-area-context': {}, '../session/discovery-wire': { savedTracksId },
+    './RediscoveryMix': {RediscoveryMix:'RediscoveryMix'}, './spotify-history-label': historyLabels,
     './discovery-browser': { DiscoveryBrowser, likedSongLink }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },
     './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {}, './SpotifyLikesReview': { SpotifyLikesReview: 'Reviews' },
   });
@@ -103,6 +106,7 @@ test('Liked Songs opens All songs, exposes Missing on supported servers and retu
 
 function musicHomeFixture(width = 390, fontScale = 1) {
   return load('./HomePane.tsx', {
+    './spotify-history-label': historyLabels,
     react: {}, 'react-native': { View: 'View', ScrollView: 'ScrollView', StyleSheet: { create: (style: unknown) => style },
       useWindowDimensions: () => ({ width, fontScale }) },
     './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },

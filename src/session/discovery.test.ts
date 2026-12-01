@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { discoveryRediscovery } from './discovery-wire';
 import { SessionClient, SessionError, type SavedSession } from './client';
 import { discoveryAcquisition, discoveryMood, discoveryPage, discoveryPlaylist, discoverySlot, discoveryWeek, savedTracksId, type MixMood } from './discovery-wire';
 import { DiscoveryBrowser, discoveryQueue, likedSongLink, type DiscoveryApi, type DiscoveryView } from '../ui/discovery-browser';
@@ -17,6 +18,15 @@ const api: DiscoveryApi = {
   discoverySuggestions: async () => ({ ...week, status: 'no_seeds', items: [] }),
   discoveryAcquisition: async () => ({ enabled: true, allowAlbums: false, queued: 1, submitted: 0, review: 0 }),
 };
+test('rediscovery decodes exact playable assets and history dates; rejects duplicate or invalid recordings',()=>{
+  const pick={...week.items[0],historyPlays:38,historyMinutes:93.7,lastPlayedAt:'2019-04-06T18:02:21Z'};
+  const mix={coverageEnd:'2026-11-01T00:00:00.0000000Z',cutoffDate:'2024-11-01',eligible:10,items:[pick]};
+  assert.equal(discoveryRediscovery(mix).items[0]!.assetId,track.assetId);
+  for(const items of [[pick,pick],[{...pick,assetId:null}],[{...pick,lastPlayedAt:'unknown'}],[{...pick,historyMinutes:-1}]]){
+    assert.throws(()=>discoveryRediscovery({...mix,items}));
+  }
+  assert.deepEqual(discoveryRediscovery({coverageEnd:null,cutoffDate:null,eligible:0,items:[]}).items,[]);
+});
 test('playlist and next-page parsing rejects invalid IDs, cyclic cursors and playable unresolved recordings', () => {
   assert.equal(discoveryPlaylist(playlist).id, playlist.id);
   assert.throws(() => discoveryPlaylist({ ...playlist, id: '../capabilities' }));

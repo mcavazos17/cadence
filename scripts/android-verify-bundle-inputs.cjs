@@ -12,6 +12,7 @@ function sources(value) {
 }
 const bundled = sources(map);
 const required = [
+  'src/ui/RediscoveryMix.tsx', 'src/ui/spotify-history-label.ts',
   'src/session/liked-review.ts', 'src/ui/SpotifyLikesReview.tsx', 'src/ui/SpotifyReviewMedia.tsx',
   'src/ui/SpotifyReviewPicker.tsx', 'src/ui/spotify-review-artwork.ts',
   'src/car/artwork.ts', 'src/car/artwork-native.ts',

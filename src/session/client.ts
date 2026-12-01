@@ -2,6 +2,7 @@ import type { MediaQueueItem, QueueItem } from '../contracts/playback';
 import type { NativeSessionAuthority } from './authority';
 import { youtubeVideoId } from '../music-requests/youtube';
 import { recordingReviews, RECORDING_REVIEW_CAPABILITY, RECORDING_REVIEW_PATH } from './liked-review';
+import { discoveryRediscovery, HISTORY_PROFILE_CAPABILITY } from './discovery-wire';
 import { SpokenPartUnavailable, type SpokenSelection } from './spoken';
 import { readArtworkCredit, type ArtworkCredit } from '../artwork/credit';
 import { DISCOVERY_CAPABILITY, DISCOVERY_PAGE_SIZE, MAX_DISCOVERY_PAGE_SIZE, MOOD_CAPABILITY, discoveryAcquisition, discoveryMood, discoveryPage, discoveryPlaylist, discoverySlot, discoverySuggestions, discoverySummary, discoveryWeek, moodIds, savedTracksId, validPlaylistId, type MixMood, type PlayableDiscoveryTrack } from './discovery-wire';
@@ -716,6 +717,7 @@ export class SessionClient {
     }
   }
   async discoverySummary() { return this.parsed(discoverySummary, await this.accountRequest(DISCOVERY_CAPABILITY, '/discovery/summary')); }
+  async discoveryRediscovery() { return this.parsed(discoveryRediscovery, await this.accountRequest(HISTORY_PROFILE_CAPABILITY, '/discovery/rediscovery')); }
   async discoveryWeek() { return this.parsed(discoveryWeek, await this.accountRequest(DISCOVERY_CAPABILITY, '/discovery/weekly')); }
   async discoveryMood(mood: MixMood) {
     if (!moodIds.includes(mood)) throw new Error('Unknown mood');

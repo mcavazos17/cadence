@@ -469,6 +469,7 @@ export default function Cadence() {
     listening={progress.presentation} playback={{ snapshot, commands: { ...playback, pause: progress.pause, seek: progress.seek } }}
     downloads={{ available: downloads.available && session.capabilities.includes('managed-downloads'),
       open: () => router.push('/downloads'), enqueue: async id => { await downloads.enqueueTrack(id); } }}
+    onRediscovery={scopeKey && session.capabilities.includes('spotify-history-profile') ? () => router.push({ pathname: '/discovery', params: {view:'rediscovery'} }) : undefined}
     onDiscovery={scopeKey && session.capabilities.includes('spotify-discovery') ? () => router.push('/discovery') : undefined}
     savedMusic={session.capabilities.some(value => value === 'favorite-tracks' || value === 'music-collections') ? { open: () => router.push('/saved'), save: id => router.push({ pathname: '/saved', params: { trackId: id } }) } : undefined}
     themePreference={theme} onThemePreferenceChange={setTheme}

@@ -1,17 +1,19 @@
 import { youtubeVideoId, youtubeWatchUrl } from '../music-requests/youtube';
 import { uuid } from './collection-wire';
+import { historyTimestamp } from './discovery-wire';
 
 export const RECORDING_REVIEW_CAPABILITY = 'spotify-recording-reviews';
 export const RECORDING_REVIEW_PATH = '/discovery/recording-reviews';
 const statuses = ['pending', 'importing', 'imported', 'declined', 'failed'] as const;
 export type RecordingReviewStatus = typeof statuses[number];
 export type RecordingReviewFilter = RecordingReviewStatus | 'all';
+export interface HistoryReviewOrder { sort: 'rank' | 'plays'; filter: 'all' | 'rediscovery' }
 export interface RecordingReviewCandidate {
   videoId: string; title?: string; channel?: string; durationSeconds?: number; source?: string; caveat?: string;
 }
 export interface RecordingReview {
   id: string; rank: number; title: string; artist: string; album?: string; durationMs?: number; dateLabel?: string;
-  historyPlays?: number; historyMinutes?: number; candidate: RecordingReviewCandidate | null; status: RecordingReviewStatus;
+  historyPlays?: number; historyMinutes?: number; lastPlayedAt?:string; candidate: RecordingReviewCandidate | null; status: RecordingReviewStatus;
   revision: number; trackId?: string; assetId?: string; errorCode?: string;
 }
 export type RecordingReviewCounts = Record<RecordingReviewStatus, number>;
@@ -19,7 +21,7 @@ export interface RecordingReviewPage {
   items: RecordingReview[]; nextAfter: number | null; counts: RecordingReviewCounts; canApprove: boolean;
 }
 export interface RecordingReviewApi {
-  list(status?: RecordingReviewFilter, after?: number, take?: number): Promise<RecordingReviewPage>;
+  list(status?: RecordingReviewFilter, after?: number, take?: number, order?:HistoryReviewOrder): Promise<RecordingReviewPage>;
   get(id: string): Promise<RecordingReview>;
   search(id: string, query?: string): Promise<RecordingReviewCandidate[]>;
   replace(id: string, revision: number, url: string): Promise<RecordingReview>;
@@ -47,9 +49,10 @@ function candidate(value: unknown): RecordingReviewCandidate {
 function decode(value: unknown): RecordingReview {
   const r = record(value), rank = number(r.rank), status = r.status as RecordingReviewStatus;
   check(rank >= 1 && statuses.includes(status));
+  check(r.lastPlayedAt==null || historyTimestamp(r.lastPlayedAt));
   return { id: rowId(r.id), rank, status, title: text(r.title), artist: text(r.artist), album: optionalText(r.album),
     dateLabel: optionalText(r.dateLabel), durationMs: optionalNumber(r.durationMs), historyPlays: optionalNumber(r.historyPlays),
-    historyMinutes: optionalNumber(r.historyMinutes, false), candidate: r.candidate == null ? null : candidate(r.candidate),
+    historyMinutes: optionalNumber(r.historyMinutes, false), lastPlayedAt:r.lastPlayedAt??undefined, candidate: r.candidate == null ? null : candidate(r.candidate),
     revision: number(r.revision), trackId: optionalId(r.trackId), assetId: optionalId(r.assetId), errorCode: optionalText(r.errorCode) };
 }
 
@@ -62,19 +65,28 @@ export function recordingReviews(request: (path: string, init?: RequestInit) => 
     return item(id, path(id) + '/' + action, { method: 'POST', body: JSON.stringify({ revision: number(revision), url }) });
   }
   return {
-    async list(status = 'pending', after, take = 50) {
+    async list(status = 'pending', after, take = 50, order) {
       check(status === 'all' || statuses.includes(status)); check(number(take) >= 1 && take <= 100);
       const query = new URLSearchParams({ status, take: String(take) });
+      if (order) {
+        check((order.sort==='rank'||order.sort==='plays') && (order.filter==='all'||order.filter==='rediscovery'));
+        query.set('sort',order.sort);query.set('filter',order.filter);
+      }
       if (after !== undefined) query.set('after', String(number(after)));
       const page = record(await request(RECORDING_REVIEW_PATH + '?' + query));
       check(Array.isArray(page.items) && page.items.length <= take && typeof page.canApprove === 'boolean');
       const items = page.items.map(decode), rawCounts = record(page.counts);
       const counts = Object.fromEntries(statuses.map(s => [s, number(rawCounts[s])])) as RecordingReviewCounts;
       let rank = after ?? 0;
-      const ids = new Set<string>();
+      const ids = new Set<string>(), ranks = new Set<number>();
+      let priorPlays=Infinity;
       for (const row of items) {
-        check(row.rank > rank && !ids.has(row.id) && (status === 'all' || status === row.status));
-        ids.add(row.id); rank = row.rank;
+        const plays=row.historyPlays??0;
+        check(!ids.has(row.id) && !ranks.has(row.rank) && row.rank!==after && (status === 'all' || status === row.status));
+        // The server uses exact listening milliseconds before saved rank for ties.
+        // Visible minutes are rounded and cannot reconstruct that ordering.
+        check(order?.sort==='plays' ? plays<=priorPlays : row.rank>rank);
+        ids.add(row.id);ranks.add(row.rank);rank=row.rank;priorPlays=plays;
       }
       const nextAfter = page.nextAfter == null ? null : number(page.nextAfter);
       check(nextAfter === null || (items.length > 0 && nextAfter === rank));

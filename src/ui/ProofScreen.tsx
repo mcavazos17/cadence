@@ -28,7 +28,7 @@ import { HomePane, MusicStartupSkeleton, mediaSections as destinations, type Lib
 import { PlaybackOptions } from './PlaybackOptions';
 
 type SettingsCategory = 'Appearance' | 'Server connection';
-export type ToolPage = 'downloads' | 'saved' | 'liked' | 'weekly' | 'imports';
+export type ToolPage = 'downloads' | 'saved' | 'liked' | 'weekly' | 'imports' | 'rediscovery';
 type ActionResult = void | Promise<void>;
 
 export interface ProofScreenProps {
@@ -68,6 +68,7 @@ export interface ProofScreenProps {
   listening?: ListeningPresentation;
   savedMusic?: { open: () => void; save: (id: string) => void };
   onDiscovery?: () => void;
+  onRediscovery?: () => void;
   renderTool?: (page: ToolPage, back: () => void, open: (page: ToolPage) => void, trackId?: string) => React.ReactNode;
   themePreference: ThemePreference;
   onThemePreferenceChange: (value: ThemePreference) => ActionResult;
@@ -122,6 +123,7 @@ export function ProofScreen(props: ProofScreenProps) {
     if (props.renderTool) setTools(previous => [...previous, { page, trackId }]);
     else if (page === 'downloads') props.downloads?.open();
     else if (page === 'saved') trackId ? props.savedMusic?.save(trackId) : props.savedMusic?.open();
+    else if (page === 'rediscovery') props.onRediscovery?.();
     else props.onDiscovery?.();
   };
   const closeTool = () => setTools(previous => previous.slice(0, -1));
@@ -299,7 +301,7 @@ export function ProofScreen(props: ProofScreenProps) {
           action={playbackRecoveryLabel ? refresh : undefined} actionLabel={playbackRecoveryLabel} /></View> : null}
         {props.connection.phase !== 'connected' && !(inMore && category === 'Server connection') ? <View style={styles.banner}><Notice message={props.connection.message || 'Can’t reach your server. Your library stays here while you reconnect.'} action={refresh} actionLabel="Try again" /></View> : null}
         <View style={[styles.page, !!tool && styles.hidden]}><MotionScene variant="media" direction={direction} style={styles.page} destination={tab}>
-        <LibraryPanel visible={section === 'home' && !tool}><HomePane recentSongs={props.catalog.recentSongs} onPlayRecentSong={props.catalog.onPlayRecentSong ? id => void run(() => props.catalog.onPlayRecentSong!(id)) : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.homeLoading ?? props.catalog.loading} recentLoading={props.catalog.recentLoading} albumsLoading={props.catalog.albumsLoading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? album => { setSection('library'); setLibraryKind('music'); setVisited(value => ({ ...value, library: true })); void run(() => props.browser!.onBrowse({ kind: 'albumTracks', id: album.id }, album.title)); } : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
+        <LibraryPanel visible={section === 'home' && !tool}><HomePane recentSongs={props.catalog.recentSongs} onPlayRecentSong={props.catalog.onPlayRecentSong ? id => void run(() => props.catalog.onPlayRecentSong!(id)) : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.homeLoading ?? props.catalog.loading} recentLoading={props.catalog.recentLoading} albumsLoading={props.catalog.albumsLoading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? album => { setSection('library'); setLibraryKind('music'); setVisited(value => ({ ...value, library: true })); void run(() => props.browser!.onBrowse({ kind: 'albumTracks', id: album.id }, album.title)); } : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onRediscovery={props.onRediscovery && (() => openTool('rediscovery'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
         <View style={[styles.page, section !== 'library' && section !== 'search' && styles.hidden]}>
           <LibraryPanel visible={(section === 'library' || section === 'search') && libraryKind === 'music' && !tool}>{props.browser
             ? <LibraryBrowser {...props.browser} artistBackInHeader={artistDetail} onPlayArtist={props.browser.onPlayArtist ? (id, shuffle) => run(() => props.browser!.onPlayArtist!(id, shuffle)) : undefined} initialSearchSection={searchSection} onOpenRequests={() => search(true)} searchMode={section === 'search'} currentId={current?.id} playing={props.playback.snapshot.status === 'playing'} onPlay={playTrack} onRefresh={refresh} onLoadMore={more} onDownload={props.downloads?.available ? props.downloads.enqueue : undefined} onOpenDownloads={props.downloads && (() => openTool('downloads'))} onOpenSaved={props.savedMusic && (() => openTool('saved'))} onSave={props.savedMusic && (id => openTool('saved', id))} />

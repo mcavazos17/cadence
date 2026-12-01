@@ -2,6 +2,7 @@ import { count, uuid } from './collection-wire';
 
 export const DISCOVERY_CAPABILITY = 'spotify-discovery';
 export const MOOD_CAPABILITY = 'mood-mixes';
+export const HISTORY_PROFILE_CAPABILITY = 'spotify-history-profile';
 export const moodIds = ['chill', 'focus', 'energize'] as const;
 export type MixMood = typeof moodIds[number];
 export const DISCOVERY_PAGE_SIZE = 50;
@@ -22,6 +23,26 @@ export interface DiscoverySummary {
 export interface OffsetPage<T> { items: T[]; nextOffset?: number }
 export interface DiscoveryWeek { weekOf: string; timeZone: string; items: (PlayableDiscoveryTrack & { reason: string })[] }
 export interface DiscoveryMood { mood: MixMood; items: DiscoveryWeek['items'] }
+export interface RediscoveryTrack extends PlayableDiscoveryTrack {historyPlays: number; historyMinutes: number; lastPlayedAt: string; reason: string}
+export interface RediscoveryMix {coverageEnd: string | null; cutoffDate: string | null; eligible: number; items: RediscoveryTrack[]}
+export function historyTimestamp(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$/.test(raw) && Number.isFinite(Date.parse(raw));
+}
+export function discoveryRediscovery(raw: unknown): RediscoveryMix {
+  const value=record(raw);
+  if (value.coverageEnd !== null && !historyTimestamp(value.coverageEnd)) return invalid();
+  if (value.cutoffDate !== null && (typeof value.cutoffDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.cutoffDate))) return invalid();
+  const eligible=number(value.eligible);
+  if (!Array.isArray(value.items) || value.items.length>50 || value.items.length>eligible) return invalid();
+  const ids=new Set<string>();
+  const items=value.items.map(rawItem=>{
+    const item=record(rawItem), pick=discoveryPick(item);
+    if (ids.has(pick.trackId) || !historyTimestamp(item.lastPlayedAt) || typeof item.historyMinutes !== 'number' || !Number.isFinite(item.historyMinutes) || item.historyMinutes<0) return invalid();
+    ids.add(pick.trackId);
+    return {...pick,historyPlays:number(item.historyPlays), historyMinutes:item.historyMinutes, lastPlayedAt:item.lastPlayedAt};
+  });
+  return {coverageEnd:value.coverageEnd,cutoffDate:value.cutoffDate,eligible,items};
+}
 export interface SuggestedRelease { releaseGroupId: string; title: string; artist: string; reason: string }
 export interface DiscoverySuggestions { weekOf: string; timeZone: string; items: SuggestedRelease[]; status: 'ready' | 'no_seeds' | 'unavailable' }
 export interface DiscoveryAcquisition { enabled: boolean; allowAlbums: boolean; likedOnly?: boolean; queued: number; submitted: number; review: number }

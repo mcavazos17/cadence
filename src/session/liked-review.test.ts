@@ -9,6 +9,23 @@ const row = { id, rank: 4, revision: 1, status: 'pending', title: 'Recording', a
 const counts = { pending: 2, importing: 0, imported: 0, declined: 0, failed: 0 };
 const page = { items: [row], canApprove: false, counts, nextAfter: 4 };
 
+test('most played and rediscovery use server ordering with a saved-rank anchor after a decision',async()=>{
+  const seen:string[]=[];
+  const first={...row,rank:93,historyPlays:31,historyMinutes:87.3,lastPlayedAt:'2020-07-15T12:00:00Z'};
+  const second={...row,id:other,rank:2,historyPlays:15,historyMinutes:51.7,lastPlayedAt:'2020-01-17T12:00:00Z'};
+  let result:unknown={...page,items:[first,second],nextAfter:2};
+  const api=recordingReviews(async url=>{seen.push(url);return result;});
+  const order={sort:'plays',filter:'rediscovery'} as const;
+  assert.equal((await api.list('pending',undefined,2,order)).nextAfter,2);
+  result={...page,items:[second],nextAfter:null};
+  assert.equal((await api.list('pending',93,1,order)).items[0]?.lastPlayedAt,second.lastPlayedAt);
+  assert.match(seen.at(-1)!,/sort=plays&filter=rediscovery&after=93/);
+  result={...page,items:[second,first],nextAfter:null};
+  await assert.rejects(api.list('pending',undefined,2,order));
+  result={...page,items:[{...first,lastPlayedAt:'unknown'}]};
+  await assert.rejects(api.list('pending',undefined,1,order));
+});
+
 test('bounded keyset pages preserve ranks and grant, and reject wrong rows, pagination and remote URLs', async () => {
   let wire: unknown = page;
   const calls: string[] = [];

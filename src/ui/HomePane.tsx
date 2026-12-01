@@ -2,6 +2,7 @@ import React from 'react';
 import { ImageBackground, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { PlaybackSnapshot, QueueItem } from '../contracts/playback';
 import type { Album } from '../session/catalog';
+import { rediscoveryTitle } from './spotify-history-label';
 import { ActionButton, Artwork, CollectionLink, Label, SectionHeading } from './components';
 import { MotionPressable } from './Motion';
 import { SkeletonBlock, SkeletonGroup } from './LoadingSkeleton';
@@ -58,13 +59,13 @@ export function MusicStartupSkeleton() {
   </View>;
 }
 
-export function HomePane({ tracks, albums = [], recentSongs = [], onPlayRecentSong, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs }: {
+export function HomePane({ tracks, albums = [], recentSongs = [], onPlayRecentSong, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery }: {
   recentLoading?: boolean; albumsLoading?: boolean;
   recentSongs?: readonly QueueItem[]; onPlayRecentSong?: (id: string) => void;
   tracks: readonly QueueItem[]; albums?: readonly Album[]; loading: boolean; snapshot: PlaybackSnapshot;
   onLibrary: (kind: LibraryKind) => void; onPlayTrack: (id: string) => void;
   onOpenAlbum?: (album: Album) => void;
-  onOpenPlayer?: () => void; onToggle: () => void; onDownloads?: () => void; onSaved?: () => void; onDiscovery?: () => void; onLikedSongs?: () => void;
+  onOpenPlayer?: () => void; onToggle: () => void; onDownloads?: () => void; onSaved?: () => void; onDiscovery?: () => void; onLikedSongs?: () => void; onRediscovery?: () => void;
 }) {
   const { colors } = useCadenceTheme();
   const { fontScale } = useWindowDimensions();
@@ -87,6 +88,7 @@ export function HomePane({ tracks, albums = [], recentSongs = [], onPlayRecentSo
         </View>
       </ImageBackground>
     </MotionPressable> : null}
+    {onRediscovery ? <CollectionLink icon="repeat" title={rediscoveryTitle} detail="A mix from your Spotify listening history" onPress={onRediscovery} /> : null}
     {onLikedSongs ? <MotionPressable accessibilityRole="button" accessibilityLabel="Open Liked Songs from Spotify" onPress={onLikedSongs} style={[styles.liked, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <View style={[styles.heart, { backgroundColor: colors.soft }]}><Icon name="heart" color={colors.accent} size={27} /></View>
       <View style={styles.copy}><Label style={styles.likedTitle}>Liked Songs</Label><Label style={styles.byline} tone="secondary">From Spotify</Label></View><Icon name="chevron" size={18} color={colors.secondary} />

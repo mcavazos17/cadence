@@ -23,11 +23,15 @@ import { SkeletonBlock, SkeletonGroup } from './LoadingSkeleton';
 import { SpotifyReviewCover, ReviewVideo } from './SpotifyReviewMedia';
 import { SpotifyReviewPicker } from './SpotifyReviewPicker';
 import { useCadenceTheme } from './theme';
+import { historyDate, historyLabel } from './spotify-history-label';
+import type { HistoryReviewOrder } from '../session/liked-review';
 
 type Route = 'queue' | 'detail' | 'choose';
 type Filter = 'pending' | 'failed' | 'importing' | 'imported' | 'declined';
 interface Props {
   api: RecordingReviewApi;
+  supportsHistory?: boolean;
+  rediscovery?: boolean;
   onBack(): void;
   onAllSongs?(): void;
 }
@@ -85,9 +89,28 @@ function rowStatus(item: RecordingReview) {
     : statusText[item.status];
 }
 
-export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
+export function SpotifyLikesReview({
+  api,
+  onBack,
+  onAllSongs,
+  supportsHistory = false,
+  rediscovery = false,
+}: Props) {
   const { colors } = useCadenceTheme();
   const { width, height, fontScale } = useWindowDimensions();
+  const [sort, setSort] = useState<HistoryReviewOrder['sort']>(
+    rediscovery ? 'plays' : 'rank',
+  );
+  const [scope, setScope] = useState<HistoryReviewOrder['filter']>(
+    rediscovery ? 'rediscovery' : 'all',
+  );
+  const list = useCallback(
+    (status: Filter, after: number | undefined, take: number) =>
+      supportsHistory
+        ? api.list(status, after, take, { sort, filter: scope })
+        : api.list(status, after, take),
+    [api, supportsHistory, sort, scope],
+  );
   const [route, setRoute] = useState<Route>('queue'),
     [filter, setFilter] = useState<Filter>('pending');
   const [page, setPage] = useState<RecordingReviewPage>(),
@@ -129,7 +152,7 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
       setLoading(true);
       setListError('');
       try {
-        const next = await api.list(filter, after, 45);
+        const next = await list(filter, after, 45);
         if (!mounted.current || version !== pageVersion.current) return;
         setPage((previous) => {
           if (after === undefined || !previous) return next;
@@ -156,7 +179,7 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
         }
       }
     },
-    [api, filter],
+    [list, filter],
   );
   useEffect(() => {
     setPage(undefined);
@@ -217,10 +240,9 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
     }
   }
   async function next(item: RecordingReview, version: number) {
-    const after = await api.list('pending', item.rank, 1);
+    const after = await list('pending', item.rank, 1);
     let candidate = after.items[0];
-    if (!candidate)
-      candidate = (await api.list('pending', undefined, 1)).items[0];
+    if (!candidate) candidate = (await list('pending', undefined, 1)).items[0];
     if (!mounted.current || navVersion.current !== version) return;
     if (candidate && candidate.id !== item.id) void open(candidate);
     else returnQueue();
@@ -446,6 +468,17 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
                     {row.title}
                   </Text>
                   <Label tone="secondary">{row.artist}</Label>
+                  {supportsHistory &&
+                    !!historyLabel(row.historyPlays, row.historyMinutes) && (
+                      <Label tone="secondary">
+                        {historyLabel(row.historyPlays, row.historyMinutes)}
+                      </Label>
+                    )}
+                  {supportsHistory && !!row.lastPlayedAt && (
+                    <Label tone="secondary">
+                      Last played on Spotify {historyDate(row.lastPlayedAt)}
+                    </Label>
+                  )}
                   <Label tone="secondary">
                     {[
                       row.album,
@@ -538,6 +571,11 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
     );
   }
   const items = page?.items ?? [];
+  const hasDecisionCounts =
+    page &&
+    Object.entries(page.counts).some(
+      ([status, count]) => status !== 'pending' && count > 0,
+    );
   const pickFilter = (value: Filter) => {
     setNotice('');
     setFilter(value);
@@ -605,13 +643,74 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
               </Text>
             </View>
           </View>
-          <View style={styles.date}>
-            <View style={styles.sort}>
-              <Label style={styles.bold}>Date liked</Label>
-              <Icon name="down" size={15} color={colors.text} />
+          {supportsHistory ? (
+            <>
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Missing song collection"
+                style={styles.filters}
+              >
+                {(['all', 'rediscovery'] as const).map((key) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: scope === key }}
+                    onPress={() => {
+                      setScope(key);
+                      setNotice('');
+                    }}
+                    style={[
+                      styles.filter,
+                      {
+                        borderColor:
+                          scope === key ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Label>
+                      {key === 'all' ? 'All missing' : 'Rediscovery'}
+                    </Label>
+                  </Pressable>
+                ))}
+              </View>
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Sort missing songs"
+                style={styles.filters}
+              >
+                {(['rank', 'plays'] as const).map((key) => (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: sort === key }}
+                    onPress={() => {
+                      setSort(key);
+                      setNotice('');
+                    }}
+                    style={[
+                      styles.filter,
+                      {
+                        borderColor:
+                          sort === key ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Label>
+                      {key === 'rank' ? 'Date liked' : 'Most played'}
+                    </Label>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          ) : (
+            <View style={styles.date}>
+              <View style={styles.sort}>
+                <Label style={styles.bold}>Date liked</Label>
+                <Icon name="down" size={15} color={colors.text} />
+              </View>
+              <Label tone="secondary">Newest first</Label>
             </View>
-            <Label tone="secondary">Newest first</Label>
-          </View>
+          )}
           {filter === 'pending' && items[0] && (
             <ActionButton
               label="Review next match"
@@ -619,34 +718,38 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
               onPress={() => void open(items[0]!)}
             />
           )}
-          {!!page &&
-            Object.entries(page.counts).some(
-              ([key, count]) => key !== 'pending' && count > 0,
-            ) && (
-              <View style={styles.filters}>
-                {(Object.keys(activityLabels) as Filter[])
-                  .filter((k) => k === 'pending' || page.counts[k] > 0)
-                  .map((k) => (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: k === filter }}
-                      key={k}
-                      onPress={() => pickFilter(k)}
-                      style={[
-                        styles.filter,
-                        {
-                          borderColor:
-                            k === filter ? colors.accent : colors.border,
-                        },
-                      ]}
-                    >
-                      <Label style={{ fontSize: 13 }}>
-                        {activityLabels[k]} {page.counts[k]}
-                      </Label>
-                    </Pressable>
-                  ))}
-              </View>
-            )}
+          {supportsHistory && page && !hasDecisionCounts && (
+            <Label tone="secondary">
+              {page.counts.pending.toLocaleString() +
+                (page.counts.pending === 1 ? ' song' : ' songs') +
+                ' to review'}
+            </Label>
+          )}
+          {!!page && hasDecisionCounts && (
+            <View style={styles.filters}>
+              {(Object.keys(activityLabels) as Filter[])
+                .filter((k) => k === 'pending' || page.counts[k] > 0)
+                .map((k) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: k === filter }}
+                    key={k}
+                    onPress={() => pickFilter(k)}
+                    style={[
+                      styles.filter,
+                      {
+                        borderColor:
+                          k === filter ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Label style={{ fontSize: 13 }}>
+                      {activityLabels[k]} {page.counts[k]}
+                    </Label>
+                  </Pressable>
+                ))}
+            </View>
+          )}
           {!!notice && (
             <Text
               accessibilityLiveRegion="polite"
@@ -659,18 +762,21 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
       }
       renderItem={({ item, index }) => (
         <View>
-          {(index === 0 ||
-            month(items[index - 1]?.dateLabel) !== month(item.dateLabel)) && (
-            <View style={styles.month}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.monthText, { color: colors.text }]}
-              >
-                {month(item.dateLabel)}
-              </Text>
-              <View style={[styles.rule, { backgroundColor: colors.border }]} />
-            </View>
-          )}
+          {sort === 'rank' &&
+            (index === 0 ||
+              month(items[index - 1]?.dateLabel) !== month(item.dateLabel)) && (
+              <View style={styles.month}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.monthText, { color: colors.text }]}
+                >
+                  {month(item.dateLabel)}
+                </Text>
+                <View
+                  style={[styles.rule, { backgroundColor: colors.border }]}
+                />
+              </View>
+            )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
@@ -690,6 +796,12 @@ export function SpotifyLikesReview({ api, onBack, onAllSongs }: Props) {
               <Label tone="secondary" numberOfLines={2}>
                 {item.artist}
               </Label>
+              {supportsHistory &&
+                !!historyLabel(item.historyPlays, item.historyMinutes) && (
+                  <Label tone="secondary" style={{ fontSize: 12 }}>
+                    {historyLabel(item.historyPlays, item.historyMinutes)}
+                  </Label>
+                )}
               {(fontScale >= 1.4 || width < 340) && (
                 <Label tone="secondary" style={{ fontSize: 12 }}>
                   {rowStatus(item)}

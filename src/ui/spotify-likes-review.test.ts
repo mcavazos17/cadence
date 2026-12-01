@@ -9,6 +9,7 @@ import type {
   RecordingReviewApi,
   RecordingReviewStatus,
 } from '../session/liked-review';
+import * as historyLabels from './spotify-history-label';
 import { originalReviewCover, spotifyImageUrl } from './spotify-review-artwork';
 
 type Element = { type: string; props: Record<string, any> };
@@ -33,7 +34,11 @@ function hasText(element: Element, value: string) {
   });
 }
 function renderModule(
-  name: 'SpotifyLikesReview' | 'SpotifyReviewPicker' | 'ReviewVideo',
+  name:
+    | 'SpotifyLikesReview'
+    | 'SpotifyReviewPicker'
+    | 'ReviewVideo'
+    | 'RediscoveryMix',
   props: Record<string, unknown>,
   width = 344,
 ) {
@@ -100,9 +105,13 @@ function renderModule(
       Linking: { openURL: async () => {} },
     },
     './components': {
-      ...components('ActionButton Label IconButton'),
+      ...components(
+        'ActionButton Label IconButton Notice Title CollectionLink Artwork',
+      ),
       durationLabel: (s: number) => String(s),
     },
+    './Motion': components('MotionPressable'),
+    './spotify-history-label': historyLabels,
     './LoadingSkeleton': components('SkeletonBlock SkeletonGroup'),
     './SpotifyReviewMedia': components(
       'SpotifyReviewCover ReviewVideo CandidateImage',
@@ -569,5 +578,141 @@ test('skipping a pending song with no candidate advances without importing', asy
     ui.node((_p, n) => n.type === 'SpotifyReviewCover').row.id,
     second.id,
   );
+  ui.unmount();
+});
+
+test('a pending-only scope reports its full count including zero, and status selectors avoid a duplicate', async () => {
+  for (const [pending, imported, expected] of [
+    [422, 0, '422 songs to review'],
+    [1, 0, '1 song to review'],
+    [0, 0, '0 songs to review'],
+    [421, 1, undefined],
+  ] as const) {
+    const { api } = backend([song(1)]);
+    const list = api.list;
+    api.list = async (...args) => {
+      const page = await list(...args);
+      return {
+        ...page,
+        counts: { ...page.counts, pending, imported },
+        items: pending ? page.items : [],
+      };
+    };
+    const ui = renderModule('SpotifyLikesReview', {
+      api,
+      onBack() {},
+      supportsHistory: true,
+      rediscovery: true,
+    });
+    ui.render();
+    await tick();
+    const labels = walk(ui.render())
+      .map((n) => n.props.children)
+      .filter(
+        (v) => typeof v === 'string' && /^\d[\d,]* songs? to review$/.test(v),
+      );
+    assert.deepEqual(labels, expected ? [expected] : []);
+    ui.unmount();
+  }
+});
+
+test('most-played review advances with the original saved rank and preserves the rediscovery filter', async () => {
+  const first = { ...song(90), historyPlays: 300, historyMinutes: 983.4 },
+    second = { ...song(3), historyPlays: 50, historyMinutes: 141.8 };
+  const { api, changes } = backend([first, second]);
+  const calls: Array<{ after?: number; order?: unknown }> = [];
+  const list = api.list;
+  api.list = async (status, after, take, order) => {
+    calls.push({ after, order });
+    const page = await list(status, undefined, 100);
+    const sorted = page.items.sort(
+      (a, b) => (b.historyPlays ?? 0) - (a.historyPlays ?? 0),
+    );
+    return {
+      ...page,
+      items: sorted.filter((r) => r.rank !== after).slice(0, take),
+      nextAfter: null,
+    };
+  };
+  const ui = renderModule('SpotifyLikesReview', {
+    api,
+    onBack() {},
+    supportsHistory: true,
+    rediscovery: true,
+  });
+  ui.render();
+  await tick();
+  const listNode = ui.render();
+  assert.equal(listNode.props.data[0].rank, 90);
+  assert.ok(
+    hasText(
+      listNode.props.renderItem({ item: first, index: 0 }),
+      '300 plays · 983.4 min',
+    ),
+  );
+  ui.button('Review next match').onPress();
+  await tick();
+  const decline = ui.node(
+    (p, n) => p.onPress && hasText(n, 'Decline this video'),
+  );
+  decline.onPress();
+  await tick();
+  assert.deepEqual(changes, ['declined']);
+  assert.equal(calls.at(-1)?.after, 90);
+  assert.equal(
+    JSON.stringify(calls.at(-1)?.order),
+    JSON.stringify({ sort: 'plays', filter: 'rediscovery' }),
+  );
+  assert.equal(ui.node((_p, n) => n.type === 'SpotifyReviewCover').row.rank, 3);
+  ui.unmount();
+});
+test('rediscovery play, shuffle and track selection use the supplied playback controller; review navigation never sends a decision', async () => {
+  const rows = [1, 2, 3].map((n) => ({
+    trackId: 'track-' + n,
+    assetId: 'asset-' + n,
+    title: 'Track ' + n,
+    artist: 'Band',
+    lastPlayedAt: '2018-05-07T12:10:00Z',
+    historyPlays: 3,
+    historyMinutes: 10,
+    reason: 'Old favorite',
+  }));
+  let reviewed = 0;
+  const plays: Array<[string[], boolean]> = [];
+  const ui = renderModule('RediscoveryMix', {
+    api: {
+      discoveryRediscovery: async () => ({
+        items: rows,
+        eligible: 3,
+        cutoffDate: '2023-01-01',
+        coverageEnd: '2025-01-01T00:00:00Z',
+      }),
+    },
+    onReview() {
+      reviewed++;
+    },
+    onBack() {},
+    play: async (r: typeof rows, active: () => boolean, shuffle: boolean) => {
+      assert.equal(active(), true);
+      plays.push([r.map((i) => i.assetId), shuffle]);
+    },
+  });
+  ui.render();
+  await tick();
+  ui.node((p) => p.title === 'Review missing rediscoveries').onPress();
+  assert.equal(reviewed, 1);
+  assert.equal(plays.length, 0);
+  ui.button('Play mix').onPress();
+  await tick();
+  ui.button('Shuffle mix').onPress();
+  await tick();
+  const view = ui.render();
+  view.props.renderItem({ item: rows[1], index: 1 }).props.onPress();
+  await tick();
+  assert.deepEqual(plays, [
+    [['asset-1', 'asset-2', 'asset-3'], false],
+    [['asset-1', 'asset-2', 'asset-3'], true],
+    [['asset-2', 'asset-3'], false],
+  ]);
   ui.unmount();
 });
