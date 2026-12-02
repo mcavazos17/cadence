@@ -1,5 +1,7 @@
 # Cadence mobile: implementation handoff
 
+**Android build 54.** The audiobook Continue listening card uses the same themed glass as the other Home panels, including the opaque fallback for reduced transparency.
+
 **Android build 53.** Home shows the last-played audiobook in a compact Continue listening card. Tap its jacket for chapters or Resume to play. Monday Mix has a new cassette photograph on the shelf and mix page. The full player slides up from the bottom and slides back down when dismissed. With reduced motion enabled, it opens directly.
 
 Opening Search from Library selects **My library**. The magnifying glass in Books and Podcasts searches the titles and authors in that collection. **Library → song actions → Delete from server…** is available when the connected server advertises music deletion. A device with a separate deletion grant can confirm **Permanently delete song** to erase its server files and track-specific metadata. Offline downloads remain available on the device.

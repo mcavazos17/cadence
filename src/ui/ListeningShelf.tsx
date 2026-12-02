@@ -37,7 +37,7 @@ export function MediaRow({ title, subtitle, detail, artwork, onPress, onActions,
 export function CrateArtwork({ size = 62 }: { size?: number }) { return <Image source={crate} style={{ width: size, height: size, borderRadius: 8 }} accessible={false} />; }
 
 export function ResumeSpotlight({ item, onPlay, onOpenBook, onShowRecent }: { item: RecentListen; onPlay: () => void; onShowRecent?: () => void; onOpenBook?: (source: CoverOrigin) => void }) {
-  const { colors, appearance, solidSurfaces, cyberpunk } = useCadenceTheme();
+  const { colors, appearance, solidSurfaces } = useCadenceTheme();
   const glass = glassMaterial(colors, appearance, solidSurfaces);
   const { width, height, fontScale } = useWindowDimensions();
   const [cover, setCover] = useState<string>();
@@ -56,7 +56,7 @@ export function ResumeSpotlight({ item, onPlay, onOpenBook, onShowRecent }: { it
   </View>;
   if (book) return <View>
     <View style={[styles.eyebrow, styles.bookHeading]}><Label style={styles.sectionTitle}>Continue listening</Label>{seeAll}</View>
-    <View style={[glass.panel, styles.bookCard, cyberpunk && !solidSurfaces && styles.plum, stacked && styles.stacked]}>
+    <View style={[glass.panel, styles.bookCard, stacked && styles.stacked]}>
       <View ref={jacket} collapsable={false} style={{ opacity: hidden ? 0 : 1 }}>
         {onOpenBook ? <MotionPressable pressScale={.99} accessibilityRole="button" accessibilityLabel={`Open ${item.title} details`}
           onPress={() => onOpenBook({ item, uri: cover, anchor: jacket, setHidden })}>{artwork}</MotionPressable> : artwork}
@@ -95,7 +95,6 @@ const styles = StyleSheet.create({
   recentLink: { paddingVertical: 4, paddingHorizontal: 9, borderRadius: 16 },
   sectionTitle: { flexShrink: 1, fontSize: 21, lineHeight: 27, fontWeight: '700' },
   bookCard: { flexDirection: 'row', alignItems: 'center', padding: 15, gap: 16 },
-  plum: { backgroundColor: '#352336E8', borderColor: '#79647575', backgroundImage: 'linear-gradient(135deg, #A8758A22 0%, transparent 60%, #52335520 100%)' },
   bookCopy: { flex: 1, minWidth: 0, gap: 5 },
   bookTitle: { fontSize: 22, lineHeight: 27, fontWeight: '700', letterSpacing: -.4 },
   stacked: { flexDirection: 'column', alignItems:'flex-start' }, stackedCopy: { flex:0, alignSelf:'stretch' },
