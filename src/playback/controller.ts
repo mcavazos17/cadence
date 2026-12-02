@@ -156,7 +156,7 @@ function copyAndValidate(items: readonly MediaQueueItem[], now: number): MediaQu
 export function createPlaybackController(
   driver: NativePlaybackDriver,
   now: () => number = Date.now,
-): PlaybackController {
+): PlaybackController & { removeServerTrack(id: string): Promise<boolean> } {
   let snapshot = EMPTY;
   let privateQueue: MediaQueueItem[] = [];
   let initialized: Promise<void> | undefined;
@@ -227,6 +227,21 @@ export function createPlaybackController(
 
   return {
     getSnapshot: () => snapshot,
+    async removeServerTrack(id: string) {
+      const matches = (item: QueueItem) => item.mediaKind === 'music' && !item.downloadId &&
+        (item.catalogSource?.trackId ?? item.id).toLowerCase() === id.toLowerCase();
+      if (!snapshot.queue.some(matches)) return false;
+      const kept = privateQueue.filter((_, index) => !matches(snapshot.queue[index]!));
+      if (!kept.length) { await this.stop(); return true; }
+      const index = Math.min(kept.length - 1, snapshot.queue.slice(0, snapshot.index).filter(item => !matches(item)).length);
+      const start = matches(snapshot.queue[snapshot.index]!) ? 0 : snapshot.positionSeconds;
+      const playing = snapshot.status === 'playing';
+      const replacement = this.setQueue(kept, index, start);
+      // Queue resume now so a later pause or replacement still wins.
+      if (playing) await Promise.all([replacement, this.play()]);
+      else await replacement;
+      return false;
+    },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     setQueue(items, index = 0, startSeconds = 0, resumePreparedBook = false) {
       const requestedRevision = ++revision;

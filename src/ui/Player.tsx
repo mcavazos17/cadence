@@ -312,7 +312,7 @@ export function PlayerModal({ visible, onClose, snapshot, commands, onCredit, on
   const [showQueue, setShowQueue] = useState(false);
   const closePlayer = () => { setShowQueue(false); onClose(); };
   return <GlassSheet fullScreen visible={visible} onRequestClose={closePlayer} onDismiss={() => setShowQueue(false)} accessibilityLabel="Dismiss player">
-      {visible && <LivePlayerPanel book={book} onSave={onSave} onDownload={onDownload} onCredit={onCredit} commands={commands} onClose={closePlayer} onQueue={() => setShowQueue(true)} chapter={chapter} onMarkComplete={onMarkComplete} bookmarks={bookmarks} savedPlaces={savedPlaces} />}
+      <LivePlayerPanel book={book} onSave={onSave} onDownload={onDownload} onCredit={onCredit} commands={commands} onClose={closePlayer} onQueue={() => setShowQueue(true)} chapter={chapter} onMarkComplete={onMarkComplete} bookmarks={bookmarks} savedPlaces={savedPlaces} />
       <QueueModal visible={showQueue && visible} snapshot={snapshot} onClose={() => setShowQueue(false)} onSelect={commands.selectQueueItem} />
   </GlassSheet>;
 }

@@ -4,7 +4,8 @@ import type { RecentListen } from '../listening/recent';
 import { CatalogPager, type Album } from '../session/catalog';
 import { trackItem } from '../session/client';
 import { requestLibraryPage } from '../library/native';
-import { SpokenPager, type SpokenEntry } from '../session/spoken';
+import { type SpokenEntry } from '../session/spoken';
+import { useSpokenShelf } from './use-spoken-shelf';
 import { ActionButton, Artwork, Label, Notice, Title } from './components';
 import { CrateArtwork, ListenArtwork, MediaRow, mediaLabel } from './ListeningShelf';
 import { GlassSheet, SheetScrollView } from './GlassSheet';
@@ -12,25 +13,17 @@ import { SpokenArtwork } from './SpokenArtwork';
 import { MotionPressable } from './Motion';
 import { Icon } from './Icons';
 import { useCadenceTheme } from './theme';
+import { DeleteTrackAction, type MusicDeletion } from './DeleteTrackAction';
 
-interface Row { key: string; title: string; detail: string; play: () => void; art: () => React.ReactNode; action: string; }
+interface Row { key: string; title: string; detail: string; play: () => void; art: () => React.ReactNode; action: string; song?: RecentListen }
 interface Props {
   recents: readonly RecentListen[]; onRecent: (item: RecentListen) => void; onAlbum: (album: Album) => void;
   onSpoken: (entry: SpokenEntry) => void; onLiked?: () => void; request?: (path: string) => Promise<unknown>;
   capabilities: readonly string[]; online: boolean;
+  musicDeletion?: MusicDeletion;
 }
 
-function useSpokenShelf(kind: 'books' | 'shows' | 'feeds', enabled: boolean, request?: Props['request']) {
-  const pager = useMemo(() => new SpokenPager(path => request!(path), { kind }), [kind, request]);
-  const state = useSyncExternalStore(pager.subscribe, pager.getSnapshot);
-  useEffect(() => {
-    if (enabled && request) void pager.select({ kind });
-    return () => pager.clear();
-  }, [pager, kind, enabled, request]);
-  return { state, pager };
-}
-
-export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, request, capabilities, online }: Props) {
+export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, request, capabilities, online, musicDeletion }: Props) {
   const { colors } = useCadenceTheme();
   const { width, fontScale } = useWindowDimensions();
   const coverSize = width < 340 || fontScale > 1.35 ? 60 : 82;
@@ -63,6 +56,7 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
     const add = (row: Row) => { if (!byKey.has(row.key)) byKey.set(row.key, row); };
     function addListen(item: RecentListen) {
       add({ key: item.mediaKind + item.id, title: item.title, detail: [mediaLabel[item.mediaKind], item.artist].filter(Boolean).join(' · '),
+        song: item.mediaKind === 'music' ? item : undefined,
         art: () => <ListenArtwork item={item} size={coverSize} />, action: item.mediaKind === 'music' ? 'Play' : 'Resume', play: () => actions.current.onRecent(item) });
     }
     recents.forEach(addListen);
@@ -81,6 +75,7 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
     return { byKey, rows };
   }, [recents, hasLiked, coverSize, bookItems, feedItems, showItems, songItems, albumItems, order]);
   const chosen = selected && byKey.get(selected);
+  const playChosen = chosen && <ActionButton label={chosen.action} onPress={() => { select(undefined); chosen.play(); }} />;
   const more = songPage.nextCursor || albumPage.nextCursor || shelves.some(shelf => shelf.state.next);
   const failed = songPage.error || albumPage.error || shelves.some(shelf => shelf.state.error);
   const busy = songPage.loadingMore || albumPage.loadingMore || shelves.some(shelf => shelf.state.loadingMore);
@@ -106,7 +101,9 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
         <Title>Sort library</Title>{(['Recently played', 'Title'] as const).map(value => <ActionButton key={value} label={value} secondary={order !== value}
           onPress={() => { setOrder(value); setSortOpen(false); }} />)}
       </> : chosen ? <><Title>{chosen.title}</Title><Label tone="secondary">{chosen.detail}</Label>
-        <ActionButton label={chosen.action} onPress={() => { select(undefined); chosen.play(); }} /></> : null}</SheetScrollView>
+        {online && musicDeletion && chosen.song ? <DeleteTrackAction key={chosen.key} deletion={musicDeletion} track={chosen.song}
+          onDone={() => { select(current => current === chosen.key ? undefined : current); refresh(); }}>{playChosen}</DeleteTrackAction>
+          : playChosen}</> : null}</SheetScrollView>
     </GlassSheet>
   </View>;
 }

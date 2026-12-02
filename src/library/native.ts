@@ -23,7 +23,7 @@ function store() {
 
 const lastCheck = new Map<string, number>();
 let pendingImport: {scope: string} | undefined;
-export function libraryImportCompleted() {
+export function libraryCatalogChanged() {
   const identity = scope();
   if (!identity) return;
   const change = pendingImport = {scope: identity};
@@ -31,6 +31,7 @@ export function libraryImportCompleted() {
     if (pendingImport === change) pendingImport = undefined;
   }).catch(() => { /* Keep using the server for this account until a later sync succeeds. */ });
 }
+export { libraryCatalogChanged as libraryImportCompleted };
 export async function requestLibraryPage(path: string): Promise<unknown> {
   const identity = scope();
   if (!identity || !path.startsWith('/tracks?')) return session.requestCatalog(path);

@@ -3,7 +3,7 @@ import { FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet,
   useWindowDimensions, type FlatListProps, type KeyboardEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import { FlatList as GestureList, GestureDetector, GestureHandlerRootView, GestureStateManager, ScrollView as GestureScroll, State,
   usePanGesture, type PanGesture } from 'react-native-gesture-handler';
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -56,16 +56,24 @@ type SheetProps = React.PropsWithChildren<{
 export function GlassSheet({ visible = true, onBack, onDismiss, ...props }: SheetProps) {
   const { reducedMotion } = useCadenceTheme();
   const closing = useSharedValue(false);
+  // Keep the player and its live rail mounted until its return to the mini-player finishes.
+  const [retained, setRetained] = useState(false);
+  const hold = !!props.fullScreen && !reducedMotion;
+  useLayoutEffect(() => {
+    if (visible || !hold) setRetained(visible && hold);
+  }, [visible, hold]);
+  const presented = visible || (hold && retained);
+  const departed = useCallback(() => setRetained(false), []);
   const back = () => { if (!props.dismissDisabled && !closing.get()) (onBack ?? props.onRequestClose)(); };
-  return <Modal visible={visible} transparent presentationStyle="overFullScreen"
-    animationType={reducedMotion ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent
+  return <Modal visible={presented} transparent presentationStyle="overFullScreen"
+    animationType={reducedMotion || props.fullScreen ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent
     onRequestClose={back} onDismiss={onDismiss} supportedOrientations={['portrait', 'landscape']}>
-    {visible && <SheetFrame {...props} closing={closing} />}
+    {presented && <SheetFrame {...props} visible={visible} departed={departed} closing={closing} />}
   </Modal>;
 }
 
 function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLabel = 'Dismiss sheet', dark, fullScreen,
-  closing }: SheetProps & { closing: SharedValue<boolean> }) {
+  closing, visible, departed }: SheetProps & { closing: SharedValue<boolean>; departed: () => void }) {
   const theme = useCadenceTheme();
   const appearance = dark ? 'dark' : theme.appearance;
   const colors = dark ? palettes.cyberpunk.colors : theme.colors;
@@ -76,7 +84,7 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   const [measuredHeight, setMeasuredHeight] = useState<number>();
   const [keyboardTop, setKeyboardTop] = useState(() => Keyboard.metrics()?.screenY);
   const { maxHeight, offset, safeBottom } = sheetGeometry(measuredHeight ?? window.height, insets.top, insets.bottom, keyboardTop);
-  const translation = useSharedValue(0);
+  const translation = useSharedValue(fullScreen && !theme.reducedMotion ? window.height : 0);
   const actualHeight = useSharedValue(maxHeight);
   const atTop = useSharedValue(true);
   const origin = useSharedValue({ x: 0, y: 0 });
@@ -107,6 +115,18 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   }, [closing, translation]);
 
   const reducedMotion = theme.reducedMotion;
+  useLayoutEffect(() => {
+    if (!fullScreen || !measuredHeight) return;
+    closing.set(!visible);
+    if (visible) {
+      translation.set(reducedMotion ? 0 : withTiming(0, { duration: 340, easing: Easing.out(Easing.cubic) }));
+    } else {
+      translation.set(withTiming(measuredHeight, { duration: 250, easing: Easing.inOut(Easing.quad) }, finished => {
+        if (finished) scheduleOnRN(departed);
+      }));
+    }
+    return () => cancelAnimation(translation);
+  }, [closing, departed, fullScreen, measuredHeight, reducedMotion, translation, visible]);
   // Android resets translationY when a manual pan activates. Measure from touch-down for the full pull.
   const pan = usePanGesture({
     enabled: !dismissDisabled, manualActivation: true, maxPointers: 1,
@@ -137,7 +157,8 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
       'worklet';
       if (!e.canceled && shouldDismissSheet(e.absoluteY - origin.get().y, e.velocityY / 1000, actualHeight.get())) {
         closing.set(true);
-        if (reducedMotion) scheduleOnRN(finish);
+        if (fullScreen) scheduleOnRN(onRequestClose);
+        else if (reducedMotion) scheduleOnRN(finish);
         else translation.set(withTiming(actualHeight.get(), { duration: 150 }, finished => {
           if (finished) scheduleOnRN(finish);
         }));
@@ -148,13 +169,17 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   });
   const scroll = useMemo(() => ({ pan, atTop }), [pan, atTop]);
   const dragStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translation.get() }] }));
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity: fullScreen ? Math.max(0, 1 - translation.get() / Math.max(1, actualHeight.get())) : 1,
+  }));
   const nativeGlass = !fullScreen && !solid && Platform.OS === 'ios' && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
   const close = () => { if (!dismissDisabled && !closing.get()) onRequestClose(); };
   const dismissLabel = /^(?:dismiss|close|cancel)\b/i.test(accessibilityLabel) ? accessibilityLabel : 'Dismiss ' + accessibilityLabel;
   return <GestureHandlerRootView style={styles.viewport} onLayout={e => setMeasuredHeight(e.nativeEvent.layout.height)}>
-    <Pressable accessible={false} importantForAccessibility="no" onPress={close}
-      style={[StyleSheet.absoluteFill, { backgroundColor: glass.scrim }]} />
-    <GestureDetector gesture={pan}><Animated.View onLayout={e => actualHeight.set(e.nativeEvent.layout.height)} accessibilityViewIsModal onAccessibilityEscape={close}
+    <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: glass.scrim }, scrimStyle]}>
+      <Pressable accessible={false} importantForAccessibility="no" onPress={close} style={StyleSheet.absoluteFill} />
+    </Animated.View>
+    <GestureDetector gesture={pan}><Animated.View pointerEvents={visible ? 'auto' : 'none'} onLayout={e => actualHeight.set(e.nativeEvent.layout.height)} accessibilityViewIsModal onAccessibilityEscape={close}
       style={[styles.sheet, dragStyle, { maxHeight, marginBottom: offset, paddingLeft: insets.left, paddingRight: insets.right,
         paddingBottom: safeBottom, borderColor: glass.edge, borderTopColor: glass.highlight,
         backgroundColor: nativeGlass ? 'transparent' : glass.sheet,

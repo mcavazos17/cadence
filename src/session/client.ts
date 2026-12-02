@@ -32,6 +32,11 @@ type ArtworkResponse = { bytes: Uint8Array; mime: 'image/jpeg' | 'image/png'; cr
 interface RequestContext { origin?: string; generation: number }
 
 const messages: Record<string, string> = {
+  music_deletion_denied: 'Enable music deletion for this device in Cadence Server administration.',
+  track_not_deletable: 'The server could not safely delete this song. Check that its files are unchanged, writable, and used only by this song.',
+  deletion_unavailable: 'The server could not finish deleting this song. Check your library before trying again.',
+  deletion_uncertain: 'Cadence lost contact with the server. Refresh your library to check whether the song was deleted.',
+  deletion_refresh_failed: 'The song is gone from the server. Refresh your library to update this device.',
   invalid_origin: 'Enter the HTTPS address of your Cadence Server without a path.',
   network: 'Cadence could not reach this server securely. Check its address and connection.',
   incompatible: 'This server does not support Cadence mobile connections yet.',
@@ -209,6 +214,7 @@ export class SessionClient {
     const controller = new AbortController();
     // Adding a feed includes the server's first retrieval, with a 30 s publisher deadline.
     const youtubeImport = path === '/music-requests/shared/youtube';
+    const deletingTrack = init.method === 'DELETE' && path.startsWith('/tracks/');
     const review = path.startsWith(RECORDING_REVIEW_PATH + '/') || path.startsWith(RECORDING_REVIEW_PATH + '?');
     const approval = review && init.method === 'POST' && path.endsWith('/approve');
     const searching = review && /\/candidates(?:\?|$)/.test(path);
@@ -225,6 +231,12 @@ export class SessionClient {
       this.check(context.generation);
       if (response.redirected || (response.url && new URL(response.url).origin !== context.origin)) throw new SessionError('network');
       if (response.status === 401) throw new SessionError('approval_required');
+      if (deletingTrack && response.status === 403) throw new SessionError('music_deletion_denied');
+      if (deletingTrack && response.status === 409) throw new SessionError('track_not_deletable');
+      if (deletingTrack && response.status === 503) throw new SessionError('deletion_unavailable');
+      const missingTrack = deletingTrack && response.status === 404;
+      if (missingTrack && !response.headers.get('content-type')?.includes('json')) throw new SessionError('deletion_unavailable');
+      if (deletingTrack && response.ok && response.status !== 204) throw new SessionError('invalid_response');
       if (response.status === 403) throw new SessionError('access_denied');
       if (review && response.status === 404) throw new SessionError(path.startsWith(RECORDING_REVIEW_PATH + '?') ? 'review_unsupported' : 'review_not_found');
       const reviewConflict = review && response.status === 409;
@@ -242,16 +254,16 @@ export class SessionClient {
         await response.body?.cancel();
         return { items: [], nextOffset: null };
       }
-      if (conflict && [400, 404, 422].includes(response.status)) throw new SessionError(`${conflict}_rejected`);
+      if (conflict && !missingTrack && [400, 404, 422].includes(response.status)) throw new SessionError(`${conflict}_rejected`);
       const checkAdmission = path === '/music-requests' && init.method === 'POST' && [404, 409, 503].includes(response.status);
       const checkYouTubeProblem = youtubeImport && !response.ok;
-      if (!response.ok && !checkAdmission && !checkYouTubeProblem && !reviewConflict && !(conflict && response.status === 409)) throw new SessionError('network');
+      if (!response.ok && !checkAdmission && !checkYouTubeProblem && !reviewConflict && !missingTrack && !(conflict && response.status === 409)) throw new SessionError('network');
       if (response.status === 204) return null;
       if (conflict && response.status === 409 && !response.headers.get('content-type')?.includes('json')) {
         await response.body?.cancel(); return { errorCode: `${conflict}_conflict` };
       }
       if (checkYouTubeProblem && !response.headers.get('content-type')?.includes('json')) throw new SessionError('youtube_import_unconfirmed');
-      const maxBytes = checkAdmission || checkYouTubeProblem || reviewConflict ? 4096 : 1024 * 1024;
+      const maxBytes = checkAdmission || checkYouTubeProblem || reviewConflict || missingTrack ? 4096 : 1024 * 1024;
       if (!response.headers.get('content-type')?.includes('json') || Number(response.headers.get('content-length') ?? 0) > maxBytes) throw new SessionError('invalid_response');
       if (!response.body) throw new SessionError('invalid_response');
       const reader = response.body.getReader();
@@ -270,6 +282,7 @@ export class SessionClient {
       } finally { reader.releaseLock(); }
       let value: unknown;
       try { value = JSON.parse(text); } catch { throw new SessionError('invalid_response'); }
+      if (missingTrack) throw new SessionError(object(value).errorCode === 'track_not_found' ? 'track_not_found' : 'deletion_unavailable');
       if (reviewConflict) throw new SessionError(object(value).errorCode === 'recording_review_import_published' ? 'review_import_published' : 'review_conflict');
       if (checkAdmission) throw new SessionError(admissionProblem(response.status, value) ?? 'network');
       if (checkYouTubeProblem) {
@@ -637,6 +650,21 @@ export class SessionClient {
     }
     this.check(context.generation);
     return value;
+  }
+  async musicDeletionAllowed(): Promise<boolean> {
+    const result = object(await this.accountRequest('music-deletion', '/music-deletion/permission'));
+    if (typeof result.allowed !== 'boolean') throw new SessionError('invalid_response');
+    return result.allowed;
+  }
+  async deleteMusicTrack(trackId: string): Promise<'deleted' | 'absent'> {
+    if (!uuid(trackId)) throw new SessionError('invalid_response');
+    try { await this.accountRequest('music-deletion', '/tracks/' + trackId, { method: 'DELETE' }); }
+    catch (error) {
+      if (error instanceof SessionError && error.code === 'track_not_found') return 'absent';
+      if (error instanceof SessionError && error.code === 'network') throw new SessionError('deletion_uncertain');
+      throw error;
+    }
+    return 'deleted';
   }
   async createCastQueue(sources: readonly string[]) {
     const origin = this.origin;

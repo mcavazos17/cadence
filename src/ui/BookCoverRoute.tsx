@@ -24,6 +24,13 @@ interface Rect { x: number; y: number; width: number; height: number }
 interface CoverPath { home: Rect; detail: Rect; stage: Rect }
 interface Journey { to: 0 | 1; path?: CoverPath }
 
+// Animate the visible jacket even when the source and destination letterbox it differently.
+function contained(rect: Rect, aspect: number): Rect {
+  const width = Math.min(rect.width, rect.height * aspect);
+  const height = width / aspect;
+  return { x: rect.x + (rect.width - width) / 2, y: rect.y + (rect.height - height) / 2, width, height };
+}
+
 function bounds(ref: CoverOrigin['anchor']): Promise<Rect | undefined> {
   return new Promise(resolve => {
     if (!ref.current) { resolve(undefined); return; }
@@ -55,6 +62,7 @@ export function BookCoverRoute({ source, actions, onClose }: {
   const localUri = source.uri ?? source.item.artworkUri;
   const jacket = localUri && /^(file|content):\/\//i.test(localUri) ? localUri : undefined;
   const decoded = useRef<Promise<boolean> | undefined>(undefined);
+  const jacketAspect = useRef<number | undefined>(undefined);
   const notifyDecoded = useRef<((success: boolean) => void) | undefined>(undefined);
   if (!decoded.current) decoded.current = new Promise(resolve => { notifyDecoded.current = resolve; });
 
@@ -88,6 +96,9 @@ export function BookCoverRoute({ source, actions, onClose }: {
             timer = setTimeout(() => resolve(false), 320);
           })]);
           if (!ready) path = undefined;
+          else if (jacketAspect.current) path = {
+            ...path, home: contained(path.home, jacketAspect.current), detail: contained(path.detail, jacketAspect.current),
+          };
         }
       }
       if (live) setJourney({ to: destination, path });
@@ -150,7 +161,11 @@ export function BookCoverRoute({ source, actions, onClose }: {
     <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
       style={[styles.flying, {opacity:path ? 1 : 0}, fly]}>
       {jacket ? <Image source={{uri:jacket}} resizeMode="contain" fadeDuration={0} accessible={false}
-        onLoad={() => notifyDecoded.current?.(true)} onError={() => notifyDecoded.current?.(false)}
+        onLoad={({ nativeEvent }) => {
+          const { width, height } = nativeEvent.source;
+          if (width > 0 && height > 0) jacketAspect.current = width / height;
+          notifyDecoded.current?.(true);
+        }} onError={() => notifyDecoded.current?.(false)}
         style={{width:jacketWidth, height:jacketHeight, borderRadius:9}} /> :
         <ListenArtwork item={source.item} size={jacketWidth} portrait />}
     </Animated.View>

@@ -41,6 +41,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   const native = Object.fromEntries(['ActivityIndicator', 'FlatList', 'Modal', 'Pressable', 'ScrollView', 'View'].map(name => [name, name]));
   const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     './LoadingSkeleton': { SkeletonGroup: 'SkeletonGroup', SkeletonBlock: 'SkeletonBlock' },
+    './SpokenLibrarySearch': { SpokenLibrarySearch: 'SpokenLibrarySearch' },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetFlatList: 'FlatList' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
     './ListeningNotes': { ListeningDetails: 'ListeningDetails' },
     'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
@@ -253,16 +254,16 @@ test('the contextual requests shortcut opens audiobook history exactly once', as
   f.render(); await tick();
   f.requests(); f.render(); assert.equal(f.render().props!.initialTab, 'requests');
   f.render().props!.onBack(); assert.notEqual(f.render().type, 'AudiobookRequests');
-  f.search(); f.render(); assert.equal(f.render().props!.initialTab, 'find');
+  f.search(); f.render(); assert.equal(f.render().type, 'SpokenLibrarySearch');
 });
 
-test('the contextual podcast search opens the directory and Android Back returns to subscriptions', async () => {
+test('contextual podcast search stays in the library and Android Back returns to subscriptions', async () => {
   const f = fixture('podcasts', { capabilities: ['podcast-rss'], request: async () => ({ items: [] }), play: async () => {} });
   f.render(); await tick();
   f.search(); f.render();
-  assert.equal(f.render().props!.directory, 'open');
+  assert.equal(f.render().type, 'SpokenLibrarySearch');
   assert.equal([...f.backHandlers].at(-1)!(), true);
-  assert.equal(f.render().props!.directory, 'closed');
+  assert.equal(f.render().type, 'PodcastLanding');
 });
 
 const recentBook: BookSpotlight['item'] = {

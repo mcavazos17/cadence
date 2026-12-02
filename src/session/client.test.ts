@@ -76,6 +76,32 @@ test('only bare HTTPS origins are admitted, with no user-info or query secrets',
   }
 });
 
+test('music deletion requires an advertised capability and separates permission reads from permanent deletes', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const legacy = await enrolled();
+  await assert.rejects(legacy.client.deleteMusicTrack(id), { code: 'incompatible' });
+  assert.ok(!legacy.calls.some(c => c.init.method === 'DELETE'));
+  let reply = new Response(null, { status: 204 });
+  const f = await enrolled(setup(async (url, init) => {
+    if (url.endsWith('/capabilities')) return json({ ...capability, capabilities: ['device-sessions', 'music-deletion'] });
+    if (url.endsWith('/sessions/enroll')) return json(token());
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer fixture-access');
+    if (url.endsWith('/music-deletion/permission')) return json({ allowed: false });
+    assert.ok(url.endsWith('/tracks/' + id)); assert.equal(init.method, 'DELETE'); return reply;
+  }));
+  assert.equal(await f.client.musicDeletionAllowed(), false);
+  assert.ok(!f.calls.some(c => c.init.method === 'DELETE'));
+  await assert.rejects(f.client.deleteMusicTrack('../tracks'), { code: 'invalid_response' });
+  assert.equal(await f.client.deleteMusicTrack(id), 'deleted');
+  reply = json({ errorCode: 'track_not_found' }, 404);
+  assert.equal(await f.client.deleteMusicTrack(id), 'absent');
+  for (const [status, code] of [[403, 'music_deletion_denied'], [404, 'deletion_unavailable'],
+    [409, 'track_not_deletable'], [503, 'deletion_unavailable'], [200, 'invalid_response']] as const) {
+    reply = json({}, status);
+    await assert.rejects(f.client.deleteMusicTrack(id), { code });
+  }
+});
+
 class NativeAuthorityFake implements NativeSessionAuthority {
   initialized = false;
   current: TokenEnvelope | null = null;

@@ -134,6 +134,21 @@ test('media tabs keep the spoken browsers mounted and direct search to the activ
   assert.deepEqual(app.calls, [['refresh'], ['refresh']]);
 });
 
+test('Library header and dock search open My library and Back restores the originating tab', () => {
+  const app = harness();
+  const nav = () => find(app.render(), 'CadenceTabBar').props;
+  for (const entry of ['header', 'dock']) {
+    nav().onChange('library');
+    if (entry === 'header') press(app.render(), 'Search my library');
+    else nav().onChange('search');
+    assert.equal(find(app.render(), 'LibraryBrowser').props.initialSearchSection, 'library');
+    assert.equal(app.back(), true);
+    assert.equal(nav().value, 'library');
+  }
+  nav().onChange('home'); nav().onChange('search');
+  assert.equal(find(app.render(), 'LibraryBrowser').props.initialSearchSection, 'discover');
+});
+
 test('Music search and the global queue open distinct destinations', () => {
   const app = harness();
   nodes(app.render()).find(node => node.props.label === 'Search Music')!.props.onPress();

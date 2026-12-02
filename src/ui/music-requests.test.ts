@@ -10,6 +10,7 @@ import * as bookSearch from '../audiobook-requests/search';
 import * as spelling from '../discovery/spelling';
 import { glassMaterial } from './glass';
 import { palettes } from './palettes';
+import { SessionError } from '../session/client';
 type Node = { type: any; props: Record<string, any> };
 function walk(node: any): Node[] { return !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.props?.children), ...walk(node.props?.ListHeaderComponent), ...walk(node.props?.ListEmptyComponent), ...walk(node.props?.ListFooterComponent)]; }
 function find(tree: Node, predicate: (props: Record<string, any>, node: Node) => boolean): Node { const found = walk(tree).find(node => predicate(node.props || {}, node)); assert.ok(found); return found; }
@@ -28,6 +29,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     'react-native': { StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, AppState: { currentState: 'active', addEventListener: (_: string, fn: (state: string) => void) => { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } },
       BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 411, fontScale: 1 }), ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'View', 'TextInput', 'Modal'].map(name => [name, name])) },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' },
+    './DeleteTrackAction': { DeleteTrackAction: 'DeleteTrackAction' }, '../session/client': { SessionError },
     'expo/fetch': { fetch: async () => {throw Error('Unexpected public lookup');} },
     '../audiobook-requests/search': bookSearch, '../discovery/spelling': spelling,
     expo: { uuid: { v4: () => '00000000-0000-4000-8000-000000000003' } }, '../music-requests/model': { MusicRequestsModel }, '../music-requests/types': wire,
@@ -51,6 +53,23 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     unmount() { slots.forEach(slot => slot?.cleanup?.()); }, foreground(value: boolean) { stateListeners.forEach(fn => fn(value ? 'active' : 'background')); }, timers };
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+test('deleting music requires separate permission and confirmation taps; keeping the song sends no mutation', async () => {
+  const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
+  const deleted: string[] = []; let allowed = false, done = 0;
+  const props = { track: { id: id(4), title: 'Ocean', artist: 'Synthetic Artist' }, deletion: {
+    allowed: async () => allowed, remove: async (trackId: string) => { deleted.push(trackId); },
+  }, onDone: () => { done++; } };
+  const press = (label: string) => find(f.render(props), p => (p.label ?? p.accessibilityLabel) === label).props.onPress();
+  press('Delete from server…'); await tick();
+  assert.ok(find(f.render(props), p => typeof p.children === 'string' && /Enable music deletion/.test(p.children)));
+  assert.deepEqual(deleted, []);
+  allowed = true; press('Delete from server…'); await tick(); press('Keep song'); await tick();
+  assert.deepEqual(deleted, []);
+  press('Delete from server…'); await tick();
+  const confirm = find(f.render(props), p => p.accessibilityLabel === 'Permanently delete song');
+  confirm.props.onPress(); confirm.props.onPress(); await tick();
+  assert.deepEqual(deleted, [id(4)]); assert.equal(done, 1);
+});
 test('audiobook search reviews an edition, reuses the original operation after a lost response, and opens the spoken book', async () => {
   const f = fixture('./AudiobookRequests.tsx', 'AudiobookRequests');
   const operations: string[] = [], opened: string[] = [], searches: string[] = [];

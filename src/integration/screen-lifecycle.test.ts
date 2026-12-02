@@ -104,6 +104,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
   const snapshot: PlaybackSnapshot = { queue: [], index: 0, status: 'idle', positionSeconds: 0, durationSeconds: 0 };
   let stop: () => Promise<void> = async () => undefined;
   const playbackCalls = { queues: [] as (readonly MediaQueueItem[])[], queueStarts: [] as number[], seeks: [] as number[], plays: 0 };
+  const deletionCalls: string[] = [];
   const offlineCalls = { clears: 0, enqueued: [] as string[], routes: [] as string[], assets: [] as unknown[], episodes: [] as unknown[] };
   let clearDownloads = async () => { offlineCalls.clears++; };
   const route: Record<string, unknown> = {};
@@ -111,7 +112,8 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
   let setupQueue: () => Promise<void> = async () => {};
   let persistStart: () => Promise<void> = async () => {};
   let resolveOffline = async (_id: string): Promise<OfflineSpokenPlan> => { throw new DownloadError('not_found'); };
-  const playback = { getSnapshot: () => snapshot, stop: () => stop(), setQueue: async (items: readonly MediaQueueItem[], _index = 0, startSeconds = 0) => {
+  const playback = { getSnapshot: () => snapshot, stop: () => stop(), removeServerTrack: async (id: string) => { deletionCalls.push('queue:' + id); },
+    setQueue: async (items: readonly MediaQueueItem[], _index = 0, startSeconds = 0) => {
     playbackCalls.queues.push(items); playbackCalls.queueStarts.push(startSeconds); await setupQueue();
   },
     play: async () => { playbackCalls.plays++; }, pause: async () => undefined, seek: async (seconds: number) => { playbackCalls.seeks.push(seconds); },
@@ -128,7 +130,8 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     expo: { uuid: { v4: () => idA } },
     '../src/artwork/cache': { clearArtwork: async () => undefined },
     '../src/metadata/native': { clearMusicMetadata: () => undefined },
-    '../src/library/native': { requestLibraryPage: (path: string) => session.requestCatalog(path), clearLibraryCache: async () => undefined },
+    '../src/library/native': { requestLibraryPage: (path: string) => session.requestCatalog(path), clearLibraryCache: async () => undefined,
+      libraryCatalogChanged: () => { deletionCalls.push('mirror'); } },
     '../src/offline/queue-restore': { restoreQueueJournal: async () => false,
       resolveQueueReference: (ref: { id: string; assetId: string }) => session.queueAsset({ id: ref.id, mediaKind: 'music', title: 'Fixture track' }, ref.assetId) },
     '../src/offline/queue-journal': { clearQueueJournal: async () => undefined, readQueueScope: async () => undefined },
@@ -139,7 +142,8 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     '../src/offline/model': { DownloadError },
     '../src/listening/offline-request': { OfflineRequestGate, parseOfflineRequest },
     '../src/listening/offline-spoken': { OfflineSpokenError },
-    '../src/listening/recent-native': { useRecentListens: () => [], clearRecentListens: async () => {} },
+    '../src/listening/recent-native': { useRecentListens: () => [], clearRecentListens: async () => {},
+      forgetRecentSong: async (_scope: string, id: string) => { deletionCalls.push('recent:' + id); } },
     '../src/listening/native': { readShelfProgress: session.getProgress.bind(session) },
     '../src/listening/recent': { mergeRecentListens, resumeRecentSpoken },
     '../src/session/music-history': { MusicHistoryRecorder, recentPlayableMusic },
@@ -165,7 +169,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
   const render = () => { hookIndex = 0; return module.exports.default(); };
   const settle = async () => { for (let i = 0; i < 12; i++) { render(); for (const effect of effects.splice(0)) effect(); await new Promise(resolve => setImmediate(resolve)); } };
   return {
-    render, session, handlers, requests, playbackCalls, offlineCalls, route, resolvedOffline, settle, snapshot,
+    render, session, handlers, requests, playbackCalls, offlineCalls, route, resolvedOffline, settle, snapshot, deletionCalls,
     setQueueSetup(handler: () => Promise<void>) { setupQueue = handler; },
     setStartPersistence(handler: () => Promise<void>) { persistStart = handler; },
     start: settle,
@@ -179,6 +183,27 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     },
   };
 }
+
+test('only an accepted delete refreshes the library and a retained confirmation cannot target another account', async () => {
+  const f = harness(['device-sessions', 'music-deletion']);
+  await f.start(); await f.enroll(originA); await f.settle();
+  const action = f.render().browser!.musicDeletion!;
+  f.handlers.set('/music-deletion/permission', async () => json({ allowed: true }));
+  assert.equal(await action.allowed(), true);
+  f.handlers.set('/tracks/' + idA, async () => json({}, 409));
+  await assert.rejects(action.remove(idA), { code: 'track_not_deletable' });
+  assert.deepEqual(f.deletionCalls, []);
+  let attempts = 0; let removed = false;
+  f.handlers.set('/tracks/' + idA, async (_url, init) => {
+    assert.equal(init.method, 'DELETE'); removed = true; attempts++; return new Response(null, { status: 204 });
+  });
+  f.handlers.set('/tracks', async () => json(removed ? { items: [], total: 0 } : page(originA)));
+  await action.remove(idA);
+  assert.deepEqual(f.deletionCalls, ['mirror', 'queue:' + idA, 'recent:' + idA]);
+  assert.equal(f.render().browser?.snapshot.total, 0);
+  await f.render().onDisconnect(); await f.enroll(originB);
+  await assert.rejects(action.remove(idA), { code: 'superseded' }); assert.equal(attempts, 1);
+});
 
 test('Music shelves settle independently when history is unavailable and the album collection is empty', async () => {
   const f = harness(['device-sessions', 'music-collections']);

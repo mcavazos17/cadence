@@ -50,6 +50,7 @@ export interface ProofScreenProps {
     serverUrl?: string;
     message?: string;
     deviceName?: string;
+    deviceReference?: string;
   };
   catalog: {
     tracks: readonly QueueItem[];
@@ -124,7 +125,8 @@ export function ProofScreen(props: ProofScreenProps) {
   };
   const [tools, setTools] = useState<{ page: ToolPage; trackId?: string }[]>([]);
   const tool = tools[tools.length - 1];
-  const [searchSection, setSearchSection] = useState<'discover' | 'requests'>('discover');
+  const [searchSection, setSearchSection] = useState<'library' | 'discover' | 'requests'>('discover');
+  const searchLibraryOrigin = useRef<LibraryKind | undefined>(undefined);
   const [signals, setSignals] = useState({ books: 0, podcasts: 0, requests: 0 });
   const [direction, setDirection] = useState<1 | -1>(1);
   const openTool = (page: ToolPage, trackId?: string) => {
@@ -196,7 +198,11 @@ export function ProofScreen(props: ProofScreenProps) {
     setDirection(tabOrder.indexOf(next) < tabOrder.indexOf(section) ? -1 : 1);
     setTools([]); setCategory(undefined); requestsOrigin.current = undefined;
     if (next === 'more' && !inMore) previousSection.current = section;
-    if (next === 'search') { setSearchSection('discover'); setLibraryKind('music'); }
+    if (next === 'search' && section !== 'search') {
+      searchLibraryOrigin.current = section === 'library' ? libraryKind : undefined;
+      setSearchSection(section === 'library' ? 'library' : 'discover');
+      setLibraryKind('music');
+    }
     if (next === 'library' && section !== 'more') setMixed(true);
     setSection(next);
   };
@@ -225,7 +231,10 @@ export function ProofScreen(props: ProofScreenProps) {
       const key = requests ? 'requests' : libraryKind;
       setSignals(previous => ({ ...previous, [key]: previous[key] + 1 }));
     } else {
-      setLibraryKind('music'); setSearchSection(requests ? 'requests' : 'discover'); setSection('search');
+      if (section !== 'search') searchLibraryOrigin.current = section === 'library' ? libraryKind : undefined;
+      setLibraryKind('music');
+      setSearchSection(requests ? 'requests' : searchLibraryOrigin.current ? 'library' : 'discover');
+      setSection('search');
     }
   };
   const back = () => {
@@ -240,7 +249,9 @@ export function ProofScreen(props: ProofScreenProps) {
       setSection('more'); return true;
     }
     if (section === 'search') {
-      setSection(libraryKind === 'music' ? 'home' : 'library'); return true;
+      const origin = searchLibraryOrigin.current;
+      if (origin) setLibraryKind(origin);
+      setSection(origin ? 'library' : 'home'); return true;
     }
     if (section === 'library') {
       if (!mixed && libraryKind === 'music' && props.browser?.canGoBack) void run(props.browser.onBack);
@@ -311,7 +322,7 @@ export function ProofScreen(props: ProofScreenProps) {
             ? <IconButton name="back" label={inMore ? 'Back to More' : artistDetail ? 'Back in your library' : 'Back to music or library'} onPress={back} />
             : <CadenceMark size={24} color="#F68A2F" />}
             <Label numberOfLines={1} style={styles.brandName}>{inMore ? category ?? 'More' : artistDetail ? 'Artist' : 'Cadence'}</Label></View>
-          {!inMore && <IconButton name="search" label={section === 'library' && !mixed ? `Search ${destinations.find(item => item.kind === libraryKind)?.label}` : 'Search Music'} onPress={() => search()} />}
+          {!inMore && <IconButton name="search" label={section === 'library' ? mixed ? 'Search my library' : `Search ${destinations.find(item => item.kind === libraryKind)?.label}` : 'Search Music'} onPress={() => search()} />}
         </View>}
         {actionError ? <View style={styles.banner}><Notice error message={actionError} /></View> : null}
         {props.connection.phase === 'connected' && props.connection.message ? <View style={styles.banner}><Notice message={props.connection.message} /></View> : null}
@@ -337,7 +348,7 @@ export function ProofScreen(props: ProofScreenProps) {
             </ScrollView></View>
           </>}
           {section === 'library' && mixed && !tool && <MixedLibrary key={props.libraryScope} recents={props.catalog.recentListens ?? []}
-            onRecent={playRecent}
+            onRecent={playRecent} musicDeletion={props.browser?.musicDeletion}
             request={props.spoken?.request} capabilities={props.spoken?.capabilities ?? []} online={props.connection.phase === 'connected'}
             onAlbum={openAlbum} onLiked={props.onDiscovery ? () => openTool('liked') : undefined}
             onSpoken={entry => { openLibrary(entry.kind === 'book' ? 'books' : 'podcasts'); setOpenEntry({ entry, scope: props.libraryScope }); }} />}
@@ -517,7 +528,8 @@ function SettingsPane({ category, connection, preference, onPreferenceChange, on
     {category === 'Appearance' && <ThemePicker preference={preference} onChange={onPreferenceChange} />}
     {category === 'Server connection' && <>
     <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}><Icon name="server" color={colors.secondary} /><View style={styles.settingsCopy}><Label style={styles.settingsRowTitle}>{connection.serverLabel || 'Your server'}</Label>{origin ? <Label tone="secondary" style={styles.settingsRowDetail} selectable>{origin}</Label> : null}<Label tone="secondary" style={styles.settingsRowDetail}>{connection.phase === 'connected' ? 'Connected securely' : 'Connection interrupted'}</Label></View></View>
-    <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}><Icon name="lock" color={colors.secondary} /><View style={styles.settingsCopy}><Label style={styles.settingsRowTitle}>This device</Label><Label tone="secondary" style={styles.settingsRowDetail}>{connection.deviceName || 'Approved listening device'}</Label></View></View>
+    <View style={[styles.settingsRow, { borderBottomColor: colors.border }]}><Icon name="lock" color={colors.secondary} /><View style={styles.settingsCopy}><Label style={styles.settingsRowTitle}>This device</Label><Label tone="secondary" style={styles.settingsRowDetail}>{connection.deviceName || 'Approved listening device'}</Label>
+      {!!connection.deviceReference && <Label selectable tone="secondary" style={styles.settingsRowDetail}>Device ID · {connection.deviceReference}</Label>}</View></View>
     <ActionButton label="Sign out of this server" secondary onPress={() => setConfirmSignOut(true)} style={styles.signOut} />
     <SheetConfirmation visible={confirmSignOut} title="Sign out of this server?" message="Playback will stop. Downloads and this device’s saved connection will be removed."
       confirmLabel="Sign out" destructive onCancel={() => setConfirmSignOut(false)} onConfirm={() => { setConfirmSignOut(false); onDisconnect(); }} />

@@ -1,5 +1,9 @@
 # Cadence mobile: implementation handoff
 
+**Android build 53.** Home shows the last-played audiobook in a compact Continue listening card. Tap its jacket for chapters or Resume to play. Monday Mix has a new cassette photograph on the shelf and mix page. The full player slides up from the bottom and slides back down when dismissed. With reduced motion enabled, it opens directly.
+
+Opening Search from Library selects **My library**. The magnifying glass in Books and Podcasts searches the titles and authors in that collection. **Library → song actions → Delete from server…** is available when the connected server advertises music deletion. A device with a separate deletion grant can confirm **Permanently delete song** to erase its server files and track-specific metadata. Offline downloads remain available on the device.
+
 **Android build 52 · Midnight Sleeve.** The default appearance follows Board 2, with a blue horizon behind real book jackets and smoked-glass controls across Home, Library, Search and the player. Tap a book jacket to open its details or use Resume for direct playback. The audiobook player puts chapter time and whole-book position alongside the waveform. The launch mark lights up on a cold start. Reduced motion shortens the transition, and supported accessibility settings can make glass panels opaque.
 
 **Android build 51.** Search opens directly to Find music. Liked Songs keeps its Spotify summary and the All songs, Missing and Playable in Cadence controls when switching filters. The full player restores the animated seek bar and shows a book’s embedded chapters, chapter time, overall progress and available narrator credit after resume. Linked downloads retain these details after Cadence has loaded the book while connected. Older downloads can fill in their chapters on the next connected listen.

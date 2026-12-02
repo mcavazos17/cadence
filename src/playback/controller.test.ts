@@ -111,6 +111,23 @@ test('observer state excludes credentials and caller mutations cannot change nat
   assert.ok(Object.isFrozen(controller.getSnapshot().queue[0]));
 });
 
+test('deleting a server song removes every remote occurrence, preserves the current clock and keeps local downloads', async () => {
+  const driver = new NativeFake(), player = createPlaybackController(driver, () => NOW);
+  const first = item('one'), second = item('two');
+  const id = first.source.uri.split('/').at(-2)!;
+  const offline = { ...first, id, source: { kind: 'offline' as const,
+    uri: 'content://com.cadence.mobile.offline/media/' + 'a'.repeat(64), headers: {} } };
+  await player.setQueue([first, first, second, offline], 2);
+  driver.emit({ playing: true, positionSeconds: 33 });
+  await player.removeServerTrack(id);
+  assert.deepEqual(player.getSnapshot().queue.map(q => q.id), [second.id, id]);
+  assert.equal(driver.index, 0); assert.equal(driver.startSeconds, 33);
+  assert.equal(player.getSnapshot().status, 'playing');
+  await player.pause(); await player.removeServerTrack(second.source.uri.split('/').at(-2)!);
+  assert.deepEqual(player.getSnapshot().queue.map(q => q.id), [id]);
+  assert.equal(driver.startSeconds, 0); assert.equal(driver.plays, 1);
+});
+
 test('queue retains per-item credentials and advances one authoritative native index', async () => {
   const driver = new NativeFake(); const controller = createPlaybackController(driver, () => NOW);
   await controller.setQueue([item('one'), item('two')]); await controller.play(); await controller.next();

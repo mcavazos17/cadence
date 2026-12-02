@@ -22,7 +22,7 @@ const config: ExpoConfig = {
   android: {
     adaptiveIcon: { foregroundImage: './assets/launcher-foreground.png', monochromeImage: './assets/launcher-mono.png', backgroundColor: '#FFAB78' },
     package: applicationId,
-    versionCode: 52,
+    versionCode: 53,
     intentFilters: ['text/plain', 'audio/*', 'video/*'].map(mimeType => ({
       action: 'SEND', category: ['DEFAULT'], data: { mimeType },
     })),

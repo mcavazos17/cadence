@@ -20,10 +20,10 @@ import { clearMusicMetadata } from '../src/metadata/native';
 import { uuid } from 'expo';
 import { readShelfProgress as readProgress } from '../src/listening/native';
 import { cachedBook } from '../src/listening/book-cache-native';
-import { useRecentListens, clearRecentListens } from '../src/listening/recent-native';
+import { useRecentListens, clearRecentListens, forgetRecentSong } from '../src/listening/recent-native';
 import { mergeRecentListens, resumeRecentSpoken, type RecentListen } from '../src/listening/recent';
 import { MusicHistoryRecorder, recentPlayableMusic } from '../src/session/music-history';
-import { requestLibraryPage, clearLibraryCache } from '../src/library/native';
+import { requestLibraryPage, clearLibraryCache, libraryCatalogChanged } from '../src/library/native';
 import { resolveQueueReference, restoreQueueJournal } from '../src/offline/queue-restore';
 import { type MusicRequest } from '../src/music-requests/types';
 import { clearQueueJournal, readQueueScope } from '../src/offline/queue-journal';
@@ -469,18 +469,47 @@ export default function Cadence() {
     setShelfRevision(value => value + 1);
     void load();
   }, [load]);
+  const deletionGeneration = generation.current;
+  function checkDeletionSession() {
+    const current = session.listeningIdentity;
+    if (deletionGeneration !== generation.current || !scopeKey || !current || scopeKey !== JSON.stringify([
+      current.origin, current.serverId, current.libraryId, current.principalId, current.deviceSessionId,
+    ])) throw new SessionError('superseded');
+  }
+  const musicDeletion = scopeKey && session.capabilities.includes('music-deletion') ? {
+    allowed: async () => { checkDeletionSession(); return session.musicDeletionAllowed(); },
+    remove: async (id: string) => {
+      checkDeletionSession();
+      await session.deleteMusicTrack(id);
+      checkDeletionSession();
+      libraryCatalogChanged();
+      setSongShelf(previous => previous?.scope === scopeKey ? { ...previous, items: previous.items.filter(song => song.id !== id) } : previous);
+      setRecentShelf(previous => previous?.scope === scopeKey ? { ...previous, items: previous.items.filter(song => song.id !== id) } : previous);
+      setShelfRevision(n => n + 1);
+      const updateQueue = playback.removeServerTrack(id).then(async cleared => {
+        checkDeletionSession();
+        if (cleared && !playback.getSnapshot().queue.length) await clearQueueJournal();
+      });
+      try {
+        await Promise.all([updateQueue.finally(() => forgetRecentSong(scopeKey, id)), load()]);
+      } catch (failure) {
+        if (failure instanceof SessionError && failure.code === 'superseded') throw failure;
+        throw new SessionError('deletion_refresh_failed');
+      }
+    },
+  } : undefined;
   return <ProofScreen libraryScope={scopeKey} renderTool={(page, close, open, trackId) => {
     if (page === 'downloads') return <DownloadsScreen embedded onBack={close} />;
     if (page === 'saved') return <SavedPane embedded target={trackId} onBack={close} onImports={() => open('imports')} />;
     return <DiscoveryPane key={page} view={page} embedded onBack={close} onImported={refreshAfterReview} />;
-  }} onDiscoverPodcasts={() => router.push('/discover-podcasts')} connection={connection} catalog={{ tracks,
+  }} onDiscoverPodcasts={() => router.push('/discover-podcasts')} connection={{ ...connection, deviceReference: identity?.deviceSessionId.slice(-8) }} catalog={{ tracks,
     recentListens, onPlayRecent: playRecent, recentLoading: !!scopeKey && hasHistory && recentShelf?.scope !== scopeKey,
     albumsLoading: !!scopeKey && albumShelf?.scope !== scopeKey,
     homeLoading: !!scopeKey && songShelf?.scope !== scopeKey && catalog.scope.kind === 'tracks' && !catalog.scope.query && !catalog.error,
     homeSongs, onPlayHomeSong: id => playTrack(id, homeSongs, { continueSingle: true }), albums: albumShelf?.scope === scopeKey ? albumShelf.albums : [], loading: catalog.loading, loadingMore: catalog.loadingMore,
     hasMore: !!catalog.nextCursor, error: catalog.error }} browser={{ snapshot: catalog, title: trail[trail.length - 1]!.title,
     artistShelf: artistShelf && artistShelf.scope === scopeKey && artistShelf.artistId === artistId ? artistShelf : undefined,
-    onPlayArtist: (id, shuffle) => playTrack(id, tracks, { shuffle }),
+    musicDeletion, onPlayArtist: (id, shuffle) => playTrack(id, tracks, { shuffle }),
     canGoBack: trail.length > 1, onBrowse: browse, onBack: back, musicRequests: scopeKey ? {
       ...requestApi, scopeKey, enabled: session.capabilities.includes('music-requests'),
       onPlayReady: playRequest, checkServer: () => load(undefined, false, true),

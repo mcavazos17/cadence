@@ -9,6 +9,7 @@ import { useCadenceTheme } from './theme';
 import type { MusicRequestActions } from '../music-requests/types';
 import { MusicRequestsPanel } from './MusicRequestsPanel';
 import { AlbumProfile, ArtistProfile } from './ArtistProfile';
+import { DeleteTrackAction, type MusicDeletion } from './DeleteTrackAction';
 
 export interface LibraryBrowserNavigation {
   snapshot: CatalogSnapshot;
@@ -17,6 +18,7 @@ export interface LibraryBrowserNavigation {
   onBrowse: (scope: CatalogScope, title: string, reset?: boolean) => void | Promise<void>;
   onBack: () => void | Promise<void>;
   musicRequests?: MusicRequestActions;
+  musicDeletion?: MusicDeletion;
   artistShelf?: { albums: Album[]; total: number };
   onPlayArtist?: (id: string, shuffle: boolean) => void | Promise<void>;
 }
@@ -46,7 +48,7 @@ export function LibraryBrowser(props: Props) {
   const destination = props.searchMode ? props.initialSearchSection ?? 'library' : 'browse';
   return <BrowserContent key={JSON.stringify([destination, props.musicRequests?.scopeKey, scope.kind === 'artistTracks' ? scope.id : null])} {...props} />;
 }
-function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentId, playing, onPlay, onPlayArtist, artistShelf, artistBackInHeader, onRefresh, onLoadMore, onDownload, onOpenDownloads, onSave, onOpenSaved, searchMode = false, initialSearchSection = 'library', onOpenRequests, musicRequests }: Props) {
+function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentId, playing, onPlay, onPlayArtist, artistShelf, artistBackInHeader, onRefresh, onLoadMore, onDownload, onOpenDownloads, onSave, onOpenSaved, searchMode = false, initialSearchSection = 'library', onOpenRequests, musicRequests, musicDeletion }: Props) {
   const { colors, material } = useCadenceTheme();
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(340);
@@ -98,8 +100,13 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
   }, []);
   const renderItem = useCallback(({ item, index }: { item: CatalogEntry; index: number }) => item.kind === 'album'
     ? <MotionPressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}${item.artist ? ` by ${item.artist}` : ''}. ${counted(item.trackCount, 'song')}`} accessibilityState={{ disabled: !item.available }} disabled={!item.available} onPress={() => open(item)} style={[styles.albumCard, { width: coverSize, opacity: item.available ? 1 : .5 }]}><Artwork title={item.title} size={coverSize} entityId={item.id} kind="albums" visibleAlbum={visibleAlbums.has(item.id)} release={item.artist ? { artist: item.artist, title: item.title } : undefined} /><Label numberOfLines={2} style={styles.albumTitle}>{item.title}</Label><Label tone="secondary" numberOfLines={2} style={styles.albumArtist}>{item.artist || 'Unknown artist'} · {counted(item.trackCount, 'song')}</Label></MotionPressable>
-    : <CatalogRow artistTrackNumber={isArtist ? index + 1 : undefined} item={item} selected={item.id === currentId} playing={playing && item.id === currentId} onOpen={open} onDownload={onDownload ? download : undefined} onActions={onSave ? () => setActionTrack(item) : undefined} downloading={downloading} />, [currentId, playing, open, onDownload, onSave, download, downloading, coverSize, visibleAlbums, isArtist]);
+    : <CatalogRow artistTrackNumber={isArtist ? index + 1 : undefined} item={item} selected={item.id === currentId} playing={playing && item.id === currentId} onOpen={open} onDownload={onDownload ? download : undefined} onActions={onSave || musicDeletion ? () => setActionTrack(item) : undefined} downloading={downloading} />, [currentId, playing, open, onDownload, onSave, musicDeletion, download, downloading, coverSize, visibleAlbums, isArtist]);
   const noun = scope.kind === 'artists' ? 'artists' : scope.kind === 'albums' ? 'albums' : 'songs';
+  const closeActions = () => setActionTrack(undefined);
+  const songActions = actionTrack && <>
+    {onSave && <ActionButton label="Save to Favorites or a playlist" secondary onPress={() => { onSave(actionTrack.id); closeActions(); }} />}
+    {onDownload && <ActionButton label="Download" icon="download" secondary disabled={downloading} onPress={() => { void download(actionTrack.id); closeActions(); }} />}
+  </>;
   return <View style={styles.root} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     {!searchMode && !canGoBack ? <View style={styles.tabs} accessibilityRole="tablist">
       {([{ kind: 'albums', label: 'Albums' }, { kind: 'artists', label: 'Artists' }, { kind: 'tracks', label: 'Songs' }] as const).map(tab => <MotionPressable key={tab.kind} accessibilityRole="tab" accessibilityState={{ selected: selectedTab === tab.kind }} onPress={() => {
@@ -164,9 +171,9 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
     <GlassSheet visible={!!actionTrack} accessibilityLabel="Dismiss song actions" onRequestClose={() => setActionTrack(undefined)}>
       <SheetScrollView contentContainerStyle={styles.menu}>
         <Title style={styles.detailTitle}>{actionTrack && 'title' in actionTrack ? actionTrack.title : 'Song actions'}</Title>
-        <ActionButton label="Save to Favorites or a playlist" secondary onPress={() => { if (actionTrack) onSave?.(actionTrack.id); setActionTrack(undefined); }} />
-        {onDownload ? <ActionButton label="Download" icon="download" secondary disabled={downloading} onPress={() => { if (actionTrack) void download(actionTrack.id); setActionTrack(undefined); }} /> : null}
-        <ActionButton label="Cancel" secondary onPress={() => setActionTrack(undefined)} />
+        {musicDeletion && actionTrack?.kind === 'track' ? <DeleteTrackAction key={actionTrack.id} track={actionTrack} deletion={musicDeletion}
+          onDone={() => setActionTrack(current => current?.id === actionTrack.id ? undefined : current)} onCancel={closeActions}>{songActions}</DeleteTrackAction>
+          : <>{songActions}<ActionButton label="Cancel" secondary onPress={closeActions} /></>}
       </SheetScrollView>
     </GlassSheet>
   </View>;

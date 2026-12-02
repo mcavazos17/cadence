@@ -16,6 +16,7 @@ import { MotionPressable, MotionScene } from './Motion';
 import { useCadenceTheme } from './theme';
 import { FeedSubscription } from './FeedSubscription';
 import { SpokenArtwork } from './SpokenArtwork';
+import { SpokenLibrarySearch } from './SpokenLibrarySearch';
 import { SpokenImportHelp } from './SpokenImportHelp';
 import { ListeningDetails } from './ListeningNotes';
 import { AudiobookRequests } from './AudiobookRequests';
@@ -93,6 +94,7 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
   const [episode, setEpisode] = useState<SpokenEntry>(), [chapterPart, setChapterPart] = useState<SpokenEntry>();
   const [help, setHelp] = useState(false), [filter, setFilter] = useState<SpokenFilter>('all'), [addingFeed, setAddingFeed] = useState(false);
   const [requestingBook, setRequestingBook] = useState<false | 'find' | 'requests'>(false);
+  const [searchingLibrary, setSearchingLibrary] = useState(false);
   const [directory, setDirectory] = useState<PodcastLandingProps['directory']>(kind === 'podcasts' && !supported ? 'open' : 'unvisited');
   const directoryOpen = directory === 'open';
   const handled = useRef({ search: 0, requests: 0 });
@@ -106,7 +108,7 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
   const offsets = useRef(new Map<string, number>()), restoreOffset = useRef<number | undefined>(undefined);
   const latest = useRef({ scope: state.scope, canReadProgress }); latest.current = { scope: state.scope, canReadProgress: active && canReadProgress };
   const shelf = isShelfScope(state.scope) && !episode;
-  const detailVisible = directoryOpen || !shelf || help || !!requestingBook || !!chapterPart;
+  const detailVisible = searchingLibrary || directoryOpen || !shelf || help || !!requestingBook || !!chapterPart;
   useEffect(() => { onDetailChange?.(kind, detailVisible); }, [kind, detailVisible, onDetailChange]);
   const hasMaster = !shelf && paneWidth >= 595 && fontScale <= 1.35 && shelfEntries.current.length > 0;
   const columns = shelf && fontScale <= 1.35 && paneWidth >= 320 ? Math.min(3, Math.max(2, Math.floor((paneWidth - 24) / 160))) : 1;
@@ -172,11 +174,10 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
     if (!find && !requests) return;
     handled.current = { search: searchSignal, requests: requestsSignal };
     setHelp(false); setChapterPart(undefined); setEpisode(undefined);
-    if (kind === 'books') {
-      if (actions.bookRequests) setRequestingBook(requests ? 'requests' : 'find');
-      else setError('This device needs audiobook request access to search for editions.');
-    } else {
-      setDirectory('open'); pager.clear(); setTrail([{ scope: first, title: 'Podcasts' }]);
+    setSearchingLibrary(!requests);
+    if (requests && kind === 'books') {
+      if (actions.bookRequests) setRequestingBook('requests');
+      else setError('This device needs audiobook request access to view requests.');
     }
   }, [active, kind, searchSignal, requestsSignal, actions.bookRequests, podcastData, pager, first.kind]);
   useEffect(() => () => {
@@ -214,6 +215,7 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
     else void pager.select(scope);
   };
   const back = () => {
+    if (searchingLibrary) { setSearchingLibrary(false); return; }
     if (requestingBook) { setRequestingBook(false); if (requestingBook === 'requests') onExitRequests?.(false); return; }
     if (help) { setHelp(false); return; }
     if (chapterPart) { setChapterPart(undefined); return; }
@@ -230,10 +232,10 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
   useEffect(() => {
     if (!active) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (requestingBook || help || episode || chapterPart || trail.length > 1 || directoryOpen) { back(); return true; } return false;
+      if (searchingLibrary || requestingBook || help || episode || chapterPart || trail.length > 1 || directoryOpen) { back(); return true; } return false;
     });
     return () => subscription.remove();
-  }, [active, requestingBook, help, episode, chapterPart, trail, state.scope, directoryOpen]);
+  }, [active, searchingLibrary, requestingBook, help, episode, chapterPart, trail, state.scope, directoryOpen]);
   async function act(action: () => Promise<void>, failure: string) {
     if (operation.current) return;
     operation.current = true; const generation = lifecycle.current;
@@ -284,6 +286,7 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
   useEffect(() => {
     if (!active || !openEntry || handledEntry.current === openEntry) return;
     handledEntry.current = openEntry;
+    setSearchingLibrary(false);
     setRequestingBook(false); setHelp(false); setChapterPart(undefined); setDirectory('closed');
     open(openEntry.entry, true);
   }, [openEntry, active]);
@@ -375,6 +378,8 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
     {progress.failed && filterable ? <Notice message="Some saved places could not be loaded. Your audio is still available; try refreshing when connected." /> : null}
   </View>;
 
+  if (searchingLibrary) return active ? <SpokenLibrarySearch kind={kind} actions={actions} offlineBooks={offlineItems} onBack={back}
+    onOpen={entry => { setSearchingLibrary(false); setRequestingBook(false); setDirectory('closed'); open(entry); }} /> : null;
   if (requestingBook && kind === 'books' && actions.bookRequests) return active ? <AudiobookRequests key={actions.bookRequests.scope + requestingBook} initialTab={requestingBook} api={actions.bookRequests.api} onBack={back}
     onOpen={(id, title) => { setRequestingBook(false); if (requestingBook === 'requests') onExitRequests?.(true); browse({ kind: 'book', id }, title, { kind: 'book', id, title }); }} /> : null;
   if (help) return <SpokenImportHelp kind={kind} serverReady={imported} onBack={back} onRefresh={() => { setHelp(false); refresh(); }} />;
@@ -479,7 +484,7 @@ const styles = StyleSheet.create({
   panes: { flex: 1, flexDirection: 'row', minHeight: 0 }, detailPane: { flex: 1, minWidth: 0 }, master: { width: '34%', maxWidth: 325, flexGrow: 0, borderRightWidth: StyleSheet.hairlineWidth }, masterContent: { paddingHorizontal: 10, paddingBottom: 20, gap: 4 },
   masterTitle: { marginHorizontal: 6, marginBottom: 8, fontSize: 19, lineHeight: 25 }, masterItem: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 8 }, masterText: { fontSize: 14, lineHeight: 19, fontWeight: '700' },
   resume: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginTop: 9, borderRadius: 8, paddingVertical: 5, paddingHorizontal: 12 },
-  bookCopy: {width:'100%'}, bookTitle: {fontFamily:'serif',fontSize:37,lineHeight:45,fontWeight:'700'}, bookActions:{flexDirection:'row',flexWrap:'wrap'}, bookResume:{flexGrow:1,borderRadius:26},
+  bookCopy: {width:'100%'}, bookTitle: {fontFamily:'serif',fontSize:37,lineHeight:45,fontWeight:'700'}, bookActions:{flexDirection:'row',flexWrap:'wrap'}, bookResume:{flexGrow:1,maxWidth:360,borderRadius:26},
   previousChapters:{minHeight:42,alignSelf:'flex-start',justifyContent:'center'},
   bookRow:{borderRadius:0,borderWidth:0,paddingHorizontal:12}, root: { flex: 1, minHeight: 0 }, heading: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, gap: 8 }, pageTitle: { fontSize: 27, lineHeight: 34, flex: 1 },
   copy: { flex: 1, minWidth: 0 }, sources: { flexDirection: 'row', marginHorizontal: 20, borderRadius: 13, padding: 4, marginBottom: 16 }, source: { flex: 1, minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },

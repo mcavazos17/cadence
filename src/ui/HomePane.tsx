@@ -80,7 +80,7 @@ export function HomePane({ tracks, albums = [], recentListens = [], onOpenBook, 
   const preview = tracks.slice(0, 8);
   const trackCards = (songs: readonly QueueItem[], play: (id: string) => void) => songs.map(item => <MotionPressable key={item.id} accessibilityRole="button" accessibilityLabel={`Play ${item.title}${item.artist ? `, ${item.artist}` : ''}`} onPress={() => play(item.id)} style={shelfCard}><Artwork size={artSize} title={item.title} uri={item.artworkUri} entityId={item.id} release={item.artist && item.albumTitle ? { artist: item.artist, title: item.albumTitle } : undefined} /><Label numberOfLines={2} style={styles.shelfTitle}>{item.title}</Label>{item.artist ? <Label numberOfLines={1} tone="secondary" style={styles.byline}>{item.artist}</Label> : null}</MotionPressable>);
   return <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-    {!recentListens.length && <Title style={styles.pageTitle}>Home</Title>}
+    {(!recentListens.length || recentListens[0]?.mediaKind === 'audiobook') && <Title style={styles.pageTitle}>Home</Title>}
     {recentListens.length > 0 && onPlayRecent ? <View>
       <ResumeSpotlight key={recentListens[0]!.mediaKind + recentListens[0]!.id} item={recentListens[0]!} onShowRecent={recentListens.length > 3 ? onShowRecent : undefined} onOpenBook={onOpenBook} onPlay={() => onPlayRecent(recentListens[0]!)} />
       {recentListens.length > 1 && <View style={[glass.panel, styles.recentRows]}>
