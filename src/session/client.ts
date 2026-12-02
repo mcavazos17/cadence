@@ -126,7 +126,8 @@ export class SessionClient {
   private writes: Promise<void> = Promise.resolve();
   readonly recordingReviews = recordingReviews((path, init) => this.accountRequest(RECORDING_REVIEW_CAPABILITY, path, init));
   constructor(private readonly transport: FetchTransport, private readonly vault: CredentialVault,
-    private readonly authority?: NativeSessionAuthority) {}
+    private readonly authority?: NativeSessionAuthority,
+    private readonly rememberBook?: (scope: ListeningScope, id: string, raw: unknown) => Promise<void>) {}
   get serverOrigin() { return this.origin; }
   get serverName() { return this.server?.name; }
   get capabilities(): readonly string[] { return this.server?.capabilities.slice() ?? []; }
@@ -459,6 +460,12 @@ export class SessionClient {
       result = await this.request(path, {}, (await this.access(true, token.accessToken)).accessToken, context);
     }
     this.check(generation);
+    const bookId = path.startsWith('/spoken/books/') ? path.slice('/spoken/books/'.length) : undefined;
+    const scope = this.listeningIdentity;
+    if (this.rememberBook && bookId && idPattern.test(bookId) && scope) {
+      await this.rememberBook(scope, bookId, result);
+      this.check(generation);
+    }
     return result;
   }
   async tracks(cursor = ''): Promise<TrackPage> {

@@ -3,6 +3,9 @@ export interface ProgressEntity { kind: ProgressKind; id: string }
 export interface ListeningScope {
   origin: string; serverId: string; libraryId: string; principalId: string; deviceSessionId: string;
 }
+export function listeningScopeKey(scope?: ListeningScope) {
+  return scope ? JSON.stringify([scope.origin, scope.serverId, scope.libraryId, scope.principalId, scope.deviceSessionId]) : '';
+}
 export interface ProgressPoint {
   revision: number; epoch: number; partId: string | null; positionMs: number; completed: boolean;
 }

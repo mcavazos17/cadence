@@ -4,7 +4,25 @@ import { session } from '../session/native';
 import { SessionError } from '../session/client';
 import { ListeningError, ListeningJournal } from './journal';
 import { readQueueScope } from '../offline/queue-journal';
-import type { ListeningScope, ProgressEntity } from './types';
+import { cachedBook } from './book-cache-native';
+import { bookAtPart } from './book-details';
+import { listeningScopeKey, type ProgressEntity } from './types';
+import { parseSpoken, spokenPath } from '../session/spoken';
+
+/** Old downloads may predate cached chapters. Fill them in when paired and reachable. */
+export async function getPlaybackBook(id: string, partId: string, offline: boolean, lastPartId?: string) {
+  const identity = session.listeningIdentity ?? await readQueueScope();
+  if (!identity) return;
+  let page = await cachedBook(identity, id);
+  const matches = page?.items.some(item => item.id === partId) && (!lastPartId || page.items.at(-1)?.id === lastPartId);
+  if (!matches && session.isConnected && listeningScopeKey(identity) === listeningScopeKey(session.listeningIdentity)) {
+    const scope = { kind: 'book' as const, id };
+    page = parseSpoken(await session.requestCatalog(spokenPath(scope)), scope);
+  }
+  if (!page || (lastPartId && page.items.at(-1)?.id !== lastPartId) ||
+      listeningScopeKey(identity) !== listeningScopeKey(session.listeningIdentity ?? await readQueueScope())) return;
+  return bookAtPart(page, id, partId, offline);
+}
 
 const options: SecureStore.SecureStoreOptions = {
   keychainService: 'com.cadence.mobile.listening.v1',
@@ -13,7 +31,6 @@ const options: SecureStore.SecureStoreOptions = {
 let active: { identity: string; journal: ListeningJournal } | undefined;
 
 /** Local journal writes use the existing native secure store's acknowledged commit. */
-const scopeKey = (scope: ListeningScope | undefined) => scope && JSON.stringify([scope.origin, scope.serverId, scope.libraryId, scope.principalId, scope.deviceSessionId]);
 export async function getListeningJournal(): Promise<ListeningJournal | undefined> {
   const scope = await readQueueScope();
   if (!scope) { active = undefined; return undefined; }
@@ -21,7 +38,7 @@ export async function getListeningJournal(): Promise<ListeningJournal | undefine
   if (active?.identity === identity) return active.journal;
   const connected = () => {
     if (!session.isConnected) throw new ListeningError('network');
-    if (scopeKey(session.listeningIdentity) !== scopeKey(scope)) throw new ListeningError('superseded');
+    if (listeningScopeKey(session.listeningIdentity) !== listeningScopeKey(scope)) throw new ListeningError('superseded');
   };
   const journal = new ListeningJournal(scope, {
     currentScope: readQueueScope,
@@ -46,7 +63,7 @@ export async function readShelfProgress(entity: ProgressEntity) {
     const latest = journal.getSnapshot(entity);
     return latest && (latest.pending.length || latest.protectedLocal || latest.local.revision > remote.revision) ? latest.local : remote;
   } catch (error) {
-    if (error instanceof SessionError && error.code === 'network' && scopeKey(await readQueueScope()) === scopeKey(journal.scope) && view.local.revision) return view.local;
+    if (error instanceof SessionError && error.code === 'network' && listeningScopeKey(await readQueueScope()) === listeningScopeKey(journal.scope) && view.local.revision) return view.local;
     throw error;
   }
 }

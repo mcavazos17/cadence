@@ -1,4 +1,4 @@
-import { EMPTY_PROGRESS, PROGRESS_UUID, progressPoint, validEntity, validIntent, validWrite,
+import { listeningScopeKey, EMPTY_PROGRESS, PROGRESS_UUID, progressPoint, validEntity, validIntent, validWrite,
   type ListeningScope, type ProgressApi, type ProgressEntity, type ProgressIntent, type ProgressPoint, type ProgressWrite } from './types';
 import { parseNativeCheckpoint, parseNativeContext, type NativeProgressCheckpoint, type NativeProgressContext } from './native-checkpoint';
 
@@ -32,9 +32,6 @@ const MAX_PENDING = 128;
 const MAX_PLACES = 32;
 const MAX_BYTES = 96 * 1024;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const scopeKey = (scope: ListeningScope | undefined) => scope ? JSON.stringify([
-  scope.origin, scope.serverId, scope.libraryId, scope.principalId, scope.deviceSessionId,
-]) : '';
 const keyOf = (entity: ProgressEntity) => `${entity.kind}.${entity.id.toLowerCase()}`;
 function writtenPoint(write: ProgressWrite): ProgressPoint {
   return { revision: write.baseRevision + 1, epoch: write.epoch + (['restart', 'reopen'].includes(write.action) ? 1 : 0),
@@ -66,12 +63,12 @@ export class ListeningJournal {
   private readonly listeners = new Set<() => void>();
   constructor(readonly scope: ListeningScope, private readonly api: ProgressApi,
     private readonly storage: ListeningStorage, private readonly newId: () => string) {
-    this.scopeId = scopeKey(scope);
+    this.scopeId = listeningScopeKey(scope);
     // Collision-free canonical encoding; keys contain no access/refresh credential.
     this.storagePrefix = 'cadence.listening.v1.' + [...new TextEncoder().encode(this.scopeId)]
       .map(byte => byte.toString(16).padStart(2, '0')).join('') + '.';
   }
-  private async check() { if (scopeKey(await this.api.currentScope()) !== this.scopeId) throw new ListeningError('superseded'); }
+  private async check() { if (listeningScopeKey(await this.api.currentScope()) !== this.scopeId) throw new ListeningError('superseded'); }
   private id(): string {
     const value = this.newId();
     if (!PROGRESS_UUID.test(value)) throw new ListeningError('invalid_id');

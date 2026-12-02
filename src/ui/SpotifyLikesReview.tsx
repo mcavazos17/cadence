@@ -9,6 +9,7 @@ import {
   Text,
   View,
   useWindowDimensions,
+  type ViewStyle,
 } from 'react-native';
 import { youtubeWatchUrl } from '../music-requests/youtube';
 import type {
@@ -33,7 +34,7 @@ interface Props {
   supportsHistory?: boolean;
   rediscovery?: boolean;
   onBack(): void;
-  onAllSongs?(): void;
+  gallery: { heading: React.ReactNode; header: React.ReactNode; bodyStyle: ViewStyle };
 }
 const statusText: Record<Filter, string> = {
   pending: 'Ready to review',
@@ -92,7 +93,7 @@ function rowStatus(item: RecordingReview) {
 export function SpotifyLikesReview({
   api,
   onBack,
-  onAllSongs,
+  gallery,
   supportsHistory = false,
   rediscovery = false,
 }: Props) {
@@ -581,9 +582,10 @@ export function SpotifyLikesReview({
     setFilter(value);
   };
   return (
+    <>{gallery.heading}
     <FlatList
       style={[styles.root, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.queue}
+      contentContainerStyle={gallery.bodyStyle}
       data={items}
       keyExtractor={(item) => item.id}
       initialNumToRender={8}
@@ -596,53 +598,7 @@ export function SpotifyLikesReview({
       }}
       ListHeaderComponent={
         <View style={styles.galleryHeader}>
-          <View style={styles.heading}>
-            <IconButton label="Go back" name="back" onPress={onBack} />
-            <View style={styles.copy}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.title, { color: colors.text }]}
-              >
-                Liked Songs
-              </Text>
-              <Label tone="secondary">From Spotify</Label>
-            </View>
-          </View>
-          <View
-            accessibilityRole="tablist"
-            style={[
-              styles.tabs,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: false }}
-              onPress={onAllSongs || onBack}
-              style={styles.tab}
-            >
-              <Text style={[styles.tabText, { color: colors.text }]}>
-                All songs
-              </Text>
-            </Pressable>
-            <View
-              accessible
-              accessibilityRole="tab"
-              accessibilityLabel="Missing in Cadence"
-              accessibilityState={{ selected: true }}
-              style={[styles.tab, { backgroundColor: colors.accent }]}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  styles.bold,
-                  { color: colors.onAccent },
-                ]}
-              >
-                Missing in Cadence
-              </Text>
-            </View>
-          </View>
+          {gallery.header}
           {supportsHistory ? (
             <>
               <View
@@ -863,34 +819,13 @@ export function SpotifyLikesReview({
           )}
         </View>
       }
-    />
+    /></>
   );
 }
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0 },
-  queue: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 24,
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 800,
-  },
   galleryHeader: { gap: 15 },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   copy: { flex: 1, minWidth: 0, gap: 3 },
-  title: { fontSize: 26, fontWeight: '800' },
-  tabs: { flexDirection: 'row', borderWidth: 1, borderRadius: 15, padding: 2 },
-  tab: {
-    flex: 1,
-    minHeight: 40,
-    paddingHorizontal: 4,
-    paddingVertical: 7,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabText: { fontSize: 15, textAlign: 'center' },
   bold: { fontWeight: '700' },
   date: {
     flexDirection: 'row',

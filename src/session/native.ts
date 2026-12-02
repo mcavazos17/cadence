@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { File, Paths } from 'expo-file-system';
 import { SessionClient, type SavedSession, type FetchTransport } from './client';
 import { nativeSessionAuthority } from './android-authority';
+import { rememberBook } from '../listening/book-cache-native';
 
 const key = 'cadence.device-session.v1';
 const options: SecureStore.SecureStoreOptions = {
@@ -35,4 +36,4 @@ export const session = new SessionClient(fetch as unknown as FetchTransport, {
   },
   async write(value) { await ensureInstallation(); await SecureStore.setItemAsync(key, JSON.stringify(value), options); },
   async clear() { await ensureInstallation(); await SecureStore.deleteItemAsync(key, options); },
-}, nativeSessionAuthority);
+}, nativeSessionAuthority, rememberBook);

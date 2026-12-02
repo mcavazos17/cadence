@@ -75,8 +75,11 @@ replace its file, then `progress.reattach(recovered, owns)` after successful que
 restoration. It restores paused with sleep off, retains the same listening lane,
 and reconnects the recorder to resolved queue metadata. Foreground AppState
 recovery follows the same import/reattach path and preserves already loaded
-chapter metadata. A cold restore does not invent embedded chapter metadata:
-reopening the collection loads those labels. The stored real last-part ID keeps
+chapter metadata. Validated book details also persist by server, library, principal,
+device and book ID. Cold and downloaded playback recover embedded chapters,
+author, narrator and full-book offsets for the exact asset. Only the selected
+downloaded part is playable from that offline queue. Older linked downloads can
+fill missing metadata when connected. The stored real last-part ID keeps
 a bounded queue window from being mistaken for the end of a complete book.
 
 Fresh spoken starts from Downloads now return to the main route with only an

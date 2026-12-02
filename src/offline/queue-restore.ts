@@ -3,10 +3,11 @@ import { session } from '../session/native';
 import { SessionError } from '../session/client';
 import type { MediaQueueItem, QueueItem } from '../contracts/playback';
 import { downloads } from './native';
-import { readQueueJournal, setQueueSpokenContext } from './queue-journal';
+import { readQueueJournal, readQueueScope, setQueueSpokenContext } from './queue-journal';
 import { restoreSavedQueue, type QueueReference } from './queue-model';
 import { parseSpoken, spokenPath } from '../session/spoken';
 import { bookTimings } from '../listening/book-timeline';
+import { cachedBook } from '../listening/book-cache-native';
 
 function metadata(raw: unknown, expectedId: string, reference: QueueReference): QueueItem {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SessionError('invalid_response');
@@ -44,15 +45,20 @@ export async function restoreQueueJournal(stillCurrent: () => boolean): Promise<
   const saved = await readQueueJournal();
   if (!saved || !stillCurrent() || playback.getSnapshot().queue.length) return false;
   const book = saved.spoken?.entity;
-  const scope = book?.kind === 'books' && saved.items.some(item => item.kind === 'track') ? { kind:'book' as const, id:book.id } : undefined;
+  const scope = book?.kind === 'books' ? { kind:'book' as const, id:book.id } : undefined;
   // Restored track tags describe physical files, which can be named for an entire series.
   // Recover the book's own title and embedded chapters once alongside the first track lookup.
-  const bookDetails = scope && session.requestCatalog(spokenPath(scope)).then(raw => {
-    const page = parseSpoken(raw, scope), entry = page.items[0];
-    if (!entry) return;
+  const bookDetails = scope && (async () => {
+    let page;
+    if (saved.items.some(item => item.kind === 'track')) {
+      try { page = parseSpoken(await session.requestCatalog(spokenPath(scope)), scope); } catch { /* Try the exact saved edition. */ }
+    }
+    page ??= await cachedBook(await readQueueScope(), scope.id);
+    const entry = page?.items[0];
+    if (!entry || !page || page.items.at(-1)?.id !== saved.spoken?.lastPartId) return;
     const timings = bookTimings({ entry, allParts:page.items, completeBook:true, startSeconds:0, collectionTitle:page.title ?? entry.title, mediaKind:'audiobook' });
     return { page, timings };
-  }).catch(() => undefined);
+  })().catch(() => undefined);
   const restored = await restoreSavedQueue(saved, playback, async reference => {
     const [item, details] = await Promise.all([resolveQueueReference(reference), bookDetails]);
     const timing = details?.timings.get(item.id);

@@ -157,7 +157,7 @@ function renderModule(
   });
   function render() {
     cursor = 0;
-    const tree = module.exports[name]!(props);
+    const tree = module.exports[name]!(name === 'SpotifyLikesReview' ? { gallery:{heading:null,header:null,bodyStyle:{}}, ...props } : props);
     effects.splice(0).forEach((f) => f());
     return tree;
   }
@@ -262,11 +262,16 @@ function backend(rows: RecordingReview[], grant = true) {
 test('opening a missing song, previewing and choosing a replacement never approve it; one explicit approval advances', async () => {
   const rows = [song(1), song(2)];
   const { api, changes } = backend(rows);
-  const ui = renderModule('SpotifyLikesReview', { api, onBack() {} });
+  const gallery = {heading:{type:'Heading',props:{children:'Liked Songs'}},header:{type:'Filters',props:{children:'1,177 liked songs'}},bodyStyle:{padding:20}};
+  const ui = renderModule('SpotifyLikesReview', { api, gallery, onBack() {} });
   ui.render();
   await tick();
+  const queue = ui.render();
+  assert.ok(hasText(queue, 'Liked Songs') && hasText(queue, '1,177 liked songs'));
+  assert.equal(walk(queue).find(n => n.type === 'FlatList')!.props.contentContainerStyle, gallery.bodyStyle);
   ui.button('Review next match').onPress();
   await tick();
+  assert.equal(hasText(ui.render(), '1,177 liked songs'), false);
   const candidate = ui.node((_p, n) => n.type === 'ReviewVideo');
   assert.equal(candidate.candidate.videoId, '12345678901');
   ui.node(
@@ -478,7 +483,7 @@ test('failed and declined rows remain reachable; published audio can recover its
     statusButton(label).onPress();
     ui.render();
     await tick();
-    const list = ui.render();
+    const list = walk(ui.render()).find(n => n.type === 'FlatList')!;
     const li = list.props.renderItem({ item: list.props.data[0], index: 0 });
     walk(li)
       .find((n) => n.props.accessibilityRole === 'button')!
@@ -533,13 +538,13 @@ test('rank cursor loads later rows once and keeps date sections across pages', a
   const ui = renderModule('SpotifyLikesReview', { api, onBack() {} });
   ui.render();
   await tick();
-  const first = ui.render();
+  const first = walk(ui.render()).find(n => n.type === 'FlatList')!;
   assert.equal(first.props.data.length, 45);
   first.props.onEndReached();
   first.props.onEndReached();
   await tick();
   assert.deepEqual(pages, [undefined, 45]);
-  const more = ui.render();
+  const more = walk(ui.render()).find(n => n.type === 'FlatList')!;
   assert.equal(more.props.data.length, 60);
   assert.ok(
     !hasText(
@@ -642,7 +647,7 @@ test('most-played review advances with the original saved rank and preserves the
   });
   ui.render();
   await tick();
-  const listNode = ui.render();
+  const listNode = walk(ui.render()).find(n => n.type === 'FlatList')!;
   assert.equal(listNode.props.data[0].rank, 90);
   assert.ok(
     hasText(

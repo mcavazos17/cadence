@@ -7,8 +7,8 @@ const period = 36;
 const segment = 'c4 0 5 -7 9 -7s5 14 9 14 5 -10 9 -10 5 3 9 3';
 
 /** One repeating groove, clipped at the playhead. The native slider above owns all input. */
-export const SongRail = memo(function SongRail({ seconds, duration, running, rate = 1, compact = false, straight = false }: {
-  seconds: number; duration: number; running: boolean; rate?: number; compact?: boolean; straight?: boolean;
+export const SongRail = memo(function SongRail({ seconds, duration, running, rate = 1, compact = false }: {
+  seconds: number; duration: number; running: boolean; rate?: number; compact?: boolean;
 }) {
   const { colors, reducedMotion } = useCadenceTheme();
   const [width, setWidth] = useState(0);
@@ -28,12 +28,12 @@ export const SongRail = memo(function SongRail({ seconds, duration, running, rat
   }, [head, ratio, duration, rate, animate]);
   useEffect(() => {
     phase.setValue(0);
-    if (!animate || straight) return;
+    if (!animate) return;
     const motion = Animated.loop(Animated.timing(phase, { toValue: -period, duration: 1500,
       easing: Easing.linear, useNativeDriver: true, isInteraction: false }));
     motion.start();
     return () => motion.stop();
-  }, [phase, animate, straight]);
+  }, [phase, animate]);
   const offset = useMemo(() => Animated.multiply(head, width), [head, width]);
   const clip = useMemo(() => Animated.subtract(offset, width), [offset, width]);
   const path = useMemo(() => 'M0 12' + segment.repeat(Math.ceil(width / period) + 1), [width]);
@@ -43,12 +43,12 @@ export const SongRail = memo(function SongRail({ seconds, duration, running, rat
       <View style={styles.crop}>
         <Animated.View style={[styles.remainder, { backgroundColor: colors.secondary, transform: [{ translateX: offset }] }]} />
         <Animated.View style={[styles.crop, { transform: [{ translateX: clip }] }]}>
-          {straight ? <View style={[styles.remainder, { backgroundColor: colors.accent }]} /> : <Animated.View style={{ width: width + period, transform: [{ translateX: phase }] }}>
+          <Animated.View style={{ width: width + period, transform: [{ translateX: phase }] }}>
             <Svg width={width + period} height={24}><Path d={path} stroke={colors.accent} strokeWidth={2.5} fill="none" /></Svg>
-          </Animated.View>}
+          </Animated.View>
         </Animated.View>
       </View>
-      <Animated.View style={[styles.head, straight && styles.roundHead, { backgroundColor: colors.text, transform: [{ translateX: offset }] }]} />
+      <Animated.View style={[styles.head, { backgroundColor: colors.text, transform: [{ translateX: offset }] }]} />
     </>}
   </View>;
 });
@@ -59,5 +59,4 @@ const styles = StyleSheet.create({
   crop: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   remainder: { position: 'absolute', left: 0, right: 0, top: 11, height: 2, borderRadius: 1 },
   head: { position: 'absolute', left: -3, top: 2, height: 20, width: 6, borderRadius: 3 },
-  roundHead: { left: -5, top: 7, width: 10, height: 10, borderRadius: 5 },
 });

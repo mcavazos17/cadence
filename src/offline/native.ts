@@ -5,6 +5,8 @@ import { playback } from '../playback';
 import type { MediaQueueItem } from '../contracts/playback';
 import { offlineSpokenPlan, parseOfflinePlayback, type OfflineSpokenPlan } from '../listening/offline-spoken';
 import { readQueueJournal, readQueueScope } from './queue-journal';
+import { listeningScopeKey } from '../listening/types';
+import { cachedBook } from '../listening/book-cache-native';
 import { DownloadError, downloadDescriptor, emptyDownloads, importedDownloadDescriptor, resolveAssetIdentity, requireTrackId,
   type DownloadSnapshot, type ImportedDownloadPart } from './model';
 
@@ -69,13 +71,14 @@ export const downloads = {
   clear: (): Promise<DownloadSnapshot> => available ? result(module().clear()) : Promise.resolve(emptyDownloads),
   resolve: async (id: string): Promise<MediaQueueItem> => parseOfflinePlayback(await result(module().playback(id)), id).item,
   async resolveSpoken(id: string): Promise<OfflineSpokenPlan> {
-    const identity = (value: Awaited<ReturnType<typeof readQueueScope>>) => value && JSON.stringify([value.origin, value.serverId, value.principalId, value.libraryId, value.deviceSessionId]);
-    const scope = identity(await readQueueScope());
+    const scope = await readQueueScope();
     if (!scope) throw new DownloadError('approval_required');
     const item = parseOfflinePlayback(await result(module().playback(id)), id);
     const saved = item.item.mediaKind === 'audiobook' && !item.provenance ? await readQueueJournal() : undefined;
-    if (scope !== identity(await readQueueScope())) throw new DownloadError('approval_required');
-    return offlineSpokenPlan(item, saved?.spoken);
+    const entity = item.provenance?.entity ?? saved?.spoken?.entity;
+    const details = entity?.kind === 'books' ? await cachedBook(scope, entity.id) : undefined;
+    if (listeningScopeKey(scope) !== listeningScopeKey(await readQueueScope())) throw new DownloadError('approval_required');
+    return offlineSpokenPlan(item, saved?.spoken, details);
   },
   async play(id: string) {
     const item = await downloads.resolve(id);

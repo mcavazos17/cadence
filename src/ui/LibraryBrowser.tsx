@@ -41,7 +41,11 @@ interface Props extends LibraryBrowserNavigation {
 
 /** Catalog navigation never owns audio or credentials. The root fences all requests. */
 export function LibraryBrowser(props: Props) {
-  return props.snapshot.scope.kind === 'artistTracks' ? <ListeningDeskTheme><BrowserContent key={props.snapshot.scope.id} {...props} /></ListeningDeskTheme> : <BrowserContent {...props} />;
+  // Enter each destination with its own tab and query before Android paints a frame.
+  const scope = props.snapshot.scope;
+  const destination = props.searchMode ? props.initialSearchSection ?? 'library' : 'browse';
+  const content = <BrowserContent key={JSON.stringify([destination, props.musicRequests?.scopeKey, scope.kind === 'artistTracks' ? scope.id : null])} {...props} />;
+  return scope.kind === 'artistTracks' ? <ListeningDeskTheme>{content}</ListeningDeskTheme> : content;
 }
 function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentId, playing, onPlay, onPlayArtist, artistShelf, artistBackInHeader, onRefresh, onLoadMore, onDownload, onOpenDownloads, onSave, onOpenSaved, searchMode = false, initialSearchSection = 'library', onOpenRequests, musicRequests }: Props) {
   const { colors } = useCadenceTheme();
@@ -56,7 +60,8 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
   const columns = scope.kind === 'albums' ? width >= 720 && fontScale < 1.4 ? 3 : width >= 300 && fontScale < 1.4 ? 2 : 1 : 1;
   const coverSize = Math.max(100, (width - 40 - (columns - 1) * 16) / columns);
   const query = scope.kind === 'tracks' ? scope.query : '';
-  const [draft, setDraft] = useState(query);
+  const catalogSearch = !searchMode || initialSearchSection === 'library';
+  const [draft, setDraft] = useState(catalogSearch ? query : '');
   const [searchSection, setSearchSection] = useState(initialSearchSection);
   const [requestQuery, setRequestQuery] = useState('');
   const [albumLookup, setAlbumLookup] = useState<{ groupId: string; song: string }>();
@@ -77,9 +82,7 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
     catch { setDownloadNotice({ message: 'Could not add this download. Check your connection and available storage.', error: true }); }
     finally { setDownloading(false); }
   }, [onDownload, downloading]);
-  useEffect(() => setDraft(query), [query]);
-  useEffect(() => { setSearchSection(searchMode ? initialSearchSection : 'library'); setRequestQuery(''); setAlbumLookup(undefined); }, [initialSearchSection, searchMode, musicRequests?.scopeKey]);
-  useEffect(() => { if (!searchMode) setSearchSection('library'); }, [searchMode]);
+  useEffect(() => { if (!searchMode || searchSection === 'library') setDraft(query); }, [query, searchMode, searchSection]);
   const selectedTab = scope.kind === 'tracks' ? 'tracks' : scope.kind === 'albums' || scope.kind === 'albumTracks' ? 'albums' : 'artists';
   const submit = () => { Keyboard.dismiss(); if (searchMode && searchSection === 'discover') { setAlbumLookup(undefined); setRequestQuery(draft.trim()); setRequestAttempt(value => value + 1); } else void onBrowse({ kind: 'tracks', query: draft }, 'Your music', true); };
   const discover = () => { Keyboard.dismiss(); setSearchSection('discover'); setAlbumLookup(undefined); setRequestQuery(draft.trim()); };

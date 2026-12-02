@@ -1,5 +1,7 @@
 import type { MediaQueueItem } from '../contracts/playback';
-import type { SpokenSelection } from '../session/spoken';
+import type { SpokenPage, SpokenSelection } from '../session/spoken';
+import { bookAtPart } from './book-details';
+import { bookTimings } from './book-timeline';
 import type { NativeProgressCheckpoint } from './native-checkpoint';
 import { PROGRESS_UUID, validEntity, type ProgressEntity } from './types';
 
@@ -51,7 +53,7 @@ export function parseOfflinePlayback(raw: unknown, expectedId: string): OfflineP
     provenance };
 }
 /** The optional checkpoint has already been read through the native account-scoped journal. */
-export function offlineSpokenPlan(entry: OfflinePlaybackEntry, checkpoint?: NativeProgressCheckpoint): OfflineSpokenPlan {
+export function offlineSpokenPlan(entry: OfflinePlaybackEntry, checkpoint?: NativeProgressCheckpoint, details?: SpokenPage): OfflineSpokenPlan {
   if (entry.item.mediaKind === 'music') return { ...entry };
   const partId = entry.item.id;
   let provenance = entry.provenance;
@@ -63,6 +65,12 @@ export function offlineSpokenPlan(entry: OfflinePlaybackEntry, checkpoint?: Nati
     notice: 'This saved book can play offline. Its listening position is not linked yet. Open the book in Library while connected and download this part again to link it; the existing file can be kept.' };
   const item = provenance.entity.kind === 'books'
     ? { ...entry.item, artworkRef: { kind: 'books' as const, id: provenance.entity.id } } : entry.item;
+  if (provenance.entity.kind === 'books' && details && details.items.at(-1)?.id === provenance.lastPartId) {
+    const book = bookAtPart(details, provenance.entity.id, item.id, true);
+    if (book) return { ...entry, provenance, lastPartId: provenance.lastPartId, selection: book,
+      item: { ...item, title: book.entry.title, albumTitle: book.collectionTitle, artist: book.collectionAuthor || item.artist,
+        bookTiming: bookTimings(book).get(item.id) } };
+  }
   const part = { id: item.id, kind: entry.resourceKind === 'episode' ? 'episode' as const : 'part' as const,
     title: item.title, author: item.artist, durationSeconds: item.durationSeconds };
   return { ...entry, item, provenance, lastPartId: provenance.lastPartId,

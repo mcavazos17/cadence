@@ -63,7 +63,7 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
   assert.deepEqual(opened, [url, url, url]);
 });
 
-test('Liked Songs opens All songs, exposes Missing on supported servers and returns from the review', () => {
+test('Liked Songs preserves its title, summary and three icon filters across Missing, Playable and Back', () => {
   let cursor = 0;
   const state: any[] = [];
   const reviewApi = { list: () => { throw new Error('Reviews only load after opening Missing'); } };
@@ -85,9 +85,12 @@ test('Liked Songs opens All songs, exposes Missing on supported servers and retu
     cursor = 0;
     return ui.DiscoveryLibrary({ initial: 'liked', supported: true, actions: { enabled: false }, reviewApi: enabled ? reviewApi : undefined });
   }
-  function header(tree: any) {
+  function content(tree: any) {
     const collection = findElement(tree, node => node.type?.name === 'Collection');
-    return findElement(collection.type(collection.props), node => node.type === 'FlatList').props.ListHeaderComponent;
+    return collection.type(collection.props);
+  }
+  function header(tree: any) {
+    return findElement(content(tree), node => node.type === 'FlatList').props.ListHeaderComponent;
   }
   function tab(tree: any, name: string) {
     return findElement(tree, n => n.props.accessibilityRole === 'radio' && !!findElement(n.props.children, c => c.props.children === name));
@@ -98,9 +101,25 @@ test('Liked Songs opens All songs, exposes Missing on supported servers and retu
   filters = header(render(true));
   assert.equal(tab(filters, 'Playable in Cadence').props.accessibilityState.checked, false);
   tab(filters, 'Missing').props.onPress();
-  const reviews = findElement(render(true), n => n.type === 'Reviews');
+  const reviews = content(render(true));
+  assert.equal(reviews.type, 'Reviews');
   assert.equal(reviews.props.api, reviewApi);
-  reviews.props.onAllSongs();
+  const gallery = reviews.props.gallery;
+  assert.ok(findElement(gallery.heading, n => n.props.children === 'Liked Songs'));
+  assert.ok(findElement(gallery.header, n => n.props.children === 'From Spotify'));
+  assert.equal(tab(gallery.header, 'Missing').props.accessibilityState.checked, true);
+  for (const name of ['All songs','Missing','Playable in Cadence']) {
+    const normal = tab(filters, name), review = tab(gallery.header, name);
+    assert.deepEqual(review.props.style[0], normal.props.style[0]);
+    assert.equal(review.props.children[0].props.name, normal.props.children[0].props.name);
+  }
+  tab(gallery.header, 'Playable in Cadence').props.onPress();
+  assert.equal(tab(header(render(true)), 'Playable in Cadence').props.accessibilityState.checked, true);
+  tab(header(render(true)), 'Missing').props.onPress();
+  content(render(true)).props.onBack();
+  assert.equal(tab(header(render(true)), 'Playable in Cadence').props.accessibilityState.checked, true);
+  tab(header(render(true)), 'Missing').props.onPress();
+  tab(content(render(true)).props.gallery.header, 'All songs').props.onPress();
   assert.equal(tab(header(render(true)), 'All songs').props.accessibilityState.checked, true);
 });
 
@@ -257,6 +276,41 @@ test('the book desk seeks embedded chapters in their own file and uses the full 
   control('Play chapter 1, First').props.onPress();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, [10, 'play', 'a', 0]);
+});
+
+test('book and podcast rails follow the current section while native seeks use file time', async () => {
+  const render = playerFixture().PlayerPanel;
+  const part = {id: 'a', title: 'Long filename', durationSeconds: 78000, chapters: [{title: 'Arrival', startSeconds: 0}, {title: 'Departure', startSeconds: 12000}]};
+  const calls: number[] = [];
+  const snapshot = {status: 'playing', index: 0, positionSeconds: 12446, durationSeconds: 78000, queue: [{...part, mediaKind: 'audiobook'}]};
+  const renderWith = (item: any, book?: any) => render({snapshot: {...snapshot, queue: [item]}, book,
+    commands: {seek: async (value: number) => { calls.push(value); }}, onQueue() {}});
+  const book = {entry: part, completeBook: true, collectionTitle: 'Morning Star', collectionAuthor: 'Pierce Brown'};
+  const panel = renderWith(snapshot.queue[0], book);
+  assert.ok(findElement(panel, el => el.props.children === 'Morning Star'));
+  assert.ok(findElement(panel, el => el.props.children === 'Pierce Brown'));
+  function slider(tree: any) {
+    const element = findElement(tree, el => el.props.accessibilityLabel === 'Playback position');
+    return element.type(element.props).props.children;
+  }
+  const [rail, native] = slider(panel);
+  assert.equal(rail.type, 'SongRail');
+  assert.equal(rail.props.running, true);
+  assert.equal(rail.props.seconds, 446);
+  assert.equal(rail.props.duration, 66000);
+  assert.equal(native.props.minimumValue, 12000);
+  native.props.onSlidingComplete(12700);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [12700]);
+  const [podcast] = slider(renderWith({...part, mediaKind: 'podcast'}));
+  assert.equal(podcast.type, 'SongRail');
+  assert.equal(podcast.props.seconds, 12446);
+  assert.equal(podcast.props.duration, 78000);
+  // A restored queue entry alone cannot establish the book's chapter count.
+  const partial = renderWith(snapshot.queue[0], {...book, completeBook: false, entry: {...part, chapters: []}});
+  assert.equal(findElement(partial, el => el.props.accessibilityLabel === 'View all parts'), undefined);
+  assert.equal(findElement(partial, el => el.props.accessibilityLabel === 'View all chapters'), undefined);
+  assert.equal(slider(partial)[0].props.seconds, 12446);
 });
 
 test('presses, destination changes and selection updates respect reduced motion', () => {

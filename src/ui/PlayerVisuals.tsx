@@ -1,6 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
 import { Image, Linking, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { artworkScope } from '../artwork/cache';
 import { musicMetadataGeneration, sharedArtistProfile } from '../metadata/native';
 import { biographyLead, type Attribution, type MusicProfile } from '../metadata/provider';
@@ -9,26 +8,18 @@ import { Label } from './components';
 import { Icon } from './Icons';
 import { useCadenceTheme } from './theme';
 
-function Shade({ color, start, middle, end }: { color: string; start: number; middle: number; end: number }) {
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  return <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}
-    onLayout={({ nativeEvent: { layout } }) => setSize(previous => previous.width === layout.width && previous.height === layout.height ? previous : layout)}>
-    {size.width > 0 && <Svg height={size.height} width={size.width} viewBox="0 0 1 1" preserveAspectRatio="none">
-      <Defs><LinearGradient id="shade" x1="0%" y1="0%" x2="0%" y2="100%">
-        <Stop offset="0" stopColor={color} stopOpacity={start} />
-        <Stop offset="55%" stopColor={color} stopOpacity={middle} />
-        <Stop offset="1" stopColor={color} stopOpacity={end} />
-      </LinearGradient></Defs>
-      <Rect width={1} height={1} fill="url(#shade)" />
-    </Svg>}
-  </View>;
+function Shade({ color, start, middle, end, fadeAt = 100 }: { color: string; start: number; middle: number; end: number; fadeAt?: number }) {
+  const tint = (opacity: number) => color + Math.round(255 * opacity).toString(16).padStart(2, '0');
+  return <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, {
+    backgroundImage: `linear-gradient(180deg, ${tint(start)} 0%, ${tint(middle)} 55%, ${tint(end)} ${fadeAt}%)`,
+  }]} />;
 }
 
 export const ArtworkAtmosphere = memo(function ArtworkAtmosphere({ uri }: { uri: string }) {
   const { colors, appearance } = useCadenceTheme();
   return <View accessible={false} importantForAccessibility="no-hide-descendants" pointerEvents="none" style={styles.atmosphere}>
     <Image source={{ uri }} resizeMode="cover" blurRadius={28} style={StyleSheet.absoluteFill} />
-    <Shade color={colors.background} start={appearance === 'dark' ? .44 : .8} middle={appearance === 'dark' ? .7 : .9} end={1} />
+    <Shade color={colors.background} start={appearance === 'dark' ? .44 : .8} middle={appearance === 'dark' ? .7 : .9} end={1} fadeAt={85} />
   </View>;
 });
 
@@ -75,7 +66,7 @@ export const PlayerArtistCard = memo(function PlayerArtistCard({ artist, artistI
 });
 
 const styles = StyleSheet.create({
-  atmosphere: { position: 'absolute', left: 0, right: 0, top: 0, height: '90%', overflow: 'hidden' },
+  atmosphere: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   artistSection: { marginBottom: 8 }, card: { overflow: 'hidden', borderRadius: 16, backgroundColor: '#17151A', minHeight: 174, aspectRatio: 1.8,
     justifyContent: 'flex-end' },
   largeCard: { aspectRatio: undefined, paddingTop: 70 },

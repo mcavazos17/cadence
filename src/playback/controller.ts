@@ -248,6 +248,9 @@ export function createPlaybackController(
           JSON.stringify(previous.source.headers) === JSON.stringify(selected.source.headers) &&
           snapshot.status !== 'error') {
           if (Math.abs(snapshot.positionSeconds - startSeconds) > 0.5) await driver.seek(startSeconds);
+          if (requestedRevision !== revision) return;
+          privateQueue = copied;
+          publish({ ...snapshot, queue: Object.freeze(copied.map(displayItem)) });
           return;
         }
         terminal = true;

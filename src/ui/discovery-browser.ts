@@ -41,8 +41,14 @@ export class DiscoveryBrowser {
   getSnapshot = () => this.state;
   private publish(state: DiscoveryState) { this.state = state; this.listeners.forEach(fn => fn()); }
   dispose() { this.generation++; this.summaryGeneration++; this.state = { ...this.state, loading: false, summaryLoading: false }; }
-  async selectPlayableOnly(playableOnly: boolean) {
-    if (this.view.kind !== 'playlist' || this.view.playlist.kind !== 'savedTracks' || !!this.state.playableOnly === playableOnly) return;
+  async selectPlayableOnly(playableOnly: boolean, refresh = false) {
+    if (this.view.kind !== 'playlist' || this.view.playlist.kind !== 'savedTracks') return;
+    if (refresh) {
+      this.otherLikedView = undefined;
+      this.publish({ playableOnly, rows: [], loading: false, loaded: false });
+      return this.load();
+    }
+    if (!!this.state.playableOnly === playableOnly) return;
     this.generation++;
     const prior = this.state;
     const cached = this.otherLikedView;

@@ -21,7 +21,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     useSyncExternalStore(_subscribe: any, get: () => unknown) { return get(); },
     useEffect(fn: () => any, deps: any[] = []) { const i = cursor++, previous = slots[i]; if (!previous || deps.some((item, index) => item !== previous.deps[index])) { effects.push(() => { previous?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); } },
   };
-  const jsx = (type: unknown, props: unknown) => ({ type, props });
+  const jsx = (type: unknown, props: unknown, key?: string) => ({ type, props, key });
   const modules: Record<string, unknown> = { './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, AppState: { currentState: 'active', addEventListener: (_: string, fn: (state: string) => void) => { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } },
       BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 411, fontScale: 1 }), ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'View', 'TextInput', 'Modal'].map(name => [name, name])) },
@@ -36,7 +36,16 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in modules, name); return modules[name]; },
     AbortController, setTimeout, clearTimeout, setInterval: (fn: () => void, ms: number) => { assert.ok(ms >= 15000); const id = ++timerId; timers.set(id, fn); return id; }, clearInterval: (id: number) => timers.delete(id) });
-  return { render(props: any) { cursor = 0; let node = module.exports[exportsName]!(props); while (typeof node.type === 'function') node = node.type(node.props); effects.splice(0).forEach(fn => fn()); return node; },
+  let browserKey: string | undefined;
+  return { render(props: any) { cursor = 0; let node = module.exports[exportsName]!(props);
+    while (typeof node.type === 'function') {
+      if (exportsName === 'LibraryBrowser' && node.type.name === 'BrowserContent') {
+        const key = (node as Node & { key?: string }).key;
+        if (key !== browserKey) { slots.splice(0).forEach(slot => slot?.cleanup?.()); browserKey = key; }
+      }
+      node = node.type(node.props);
+    }
+    effects.splice(0).forEach(fn => fn()); return node; },
     unmount() { slots.forEach(slot => slot?.cleanup?.()); }, foreground(value: boolean) { stateListeners.forEach(fn => fn(value ? 'active' : 'background')); }, timers };
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -127,6 +136,24 @@ test('Search preserves existing music playback and reveals request discovery onl
   find(screen, p => p.accessibilityLabel === 'My library').props.onPress(); assert.equal(find(f.render(props), (_p, node) => node.type === 'FlatList').props.data[0].id, id(8));
   find(f.render(props), p => p.accessibilityLabel === 'Requests').props.onPress(); f.render({ ...props, searchMode: false });
   assert.equal(find(f.render(props), (_p, node) => node.type === 'FlatList').props.data[0].id, id(8), 'returning to normal Search starts in the library');
+});
+test('entering Search and Requests paints the destination on the first render', () => {
+  const f = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
+  const browse = { snapshot: { scope: { kind: 'tracks', query: 'previous search' }, items: [], total: 0 },
+    title: 'Your music', musicRequests: actions(), playing: false, canGoBack: false };
+  const search = { ...browse, searchMode: true, initialSearchSection: 'discover' };
+  for (let visit = 0; visit < 2; visit++) {
+    f.render(browse);
+    const first = f.render(search);
+    assert.equal(walk(first).some(node => node.type === 'FlatList'), false);
+    assert.equal(find(first, (_p, node) => node.type === 'MusicRequestsPanel').props.mode, 'discover');
+    assert.equal(find(first, (_p, node) => node.type === 'TextInput').props.value, '');
+    find(first, p => p.accessibilityLabel === 'My library').props.onPress();
+    assert.equal(find(f.render(search), (_p, node) => node.type === 'TextInput').props.value, 'previous search');
+    const requests = f.render({ ...search, initialSearchSection: 'requests' });
+    assert.equal(find(requests, (_p, node) => node.type === 'MusicRequestsPanel').props.mode, 'requests');
+  }
+  f.unmount();
 });
 test('unsupported request capability makes no API calls and exposes a server check', () => {
   let checks = 0, calls = 0; const f = fixture('./MusicRequestsPanel.tsx', 'MusicRequestsPanel');

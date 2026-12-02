@@ -40,5 +40,6 @@ export function recoveredSelection(checkpoint: NativeProgressCheckpoint, snapsho
     title: item.title, author: item.artist, durationSeconds: item.durationSeconds }));
   return { entity: checkpoint.entity, entry: parts[snapshot.index]!, parts: current.mediaKind === 'audiobook' ? parts.slice(snapshot.index) : undefined,
     allParts: parts, mediaKind: current.mediaKind as 'audiobook' | 'podcast', collectionTitle: current.albumTitle || current.title,
+    collectionAuthor: current.artist,
     startSeconds: snapshot.positionSeconds, resume: true };
 }

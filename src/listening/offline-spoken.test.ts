@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { offlineSpokenPlan, parseOfflinePlayback } from './offline-spoken';
+import { bookDocument } from './book-details';
+import { bookTimeline } from './book-timeline';
+import { parseSpoken } from '../session/spoken';
 import { OfflineRequestGate, parseOfflineRequest } from './offline-request';
 import type { NativeProgressCheckpoint } from './native-checkpoint';
 const track = '11111111-1111-1111-1111-111111111111', part = '22222222-2222-2222-2222-222222222222';
@@ -17,6 +20,29 @@ test('spoken download preserves exact asset identity and true last-part provenan
   assert.equal(plan.selection!.entry.id, part);
   assert.equal(plan.lastPartId, last);
   assert.equal(plan.item.source.kind, 'offline');
+});
+test('cached book detail restores 67 embedded chapters, real credits and timeline to the exact downloaded M4B', () => {
+  const starts = Array.from({ length: 67 }, (_, i) => ({ title: `Chapter ${i + 1}`, startMs: i * 4000 }));
+  const document = bookDocument(book, { id: book, kind: 'books', title: 'Book', author: 'Author', narrator: 'Narrator', secret: 'private',
+    parts: [{ assetId: part, trackId: track, title: 'M4B file', durationMs: 300000, chapters: starts, uri: 'private path' }] });
+  assert.doesNotMatch(document, /private/);
+  const page = parseSpoken(JSON.parse(document), { kind: 'book', id: book });
+  const entry = parseOfflinePlayback({ ...raw(), spoken: { entity: { kind: 'books', id: book }, lastPartId: part } }, downloadId);
+  const plan = offlineSpokenPlan(entry, undefined, page);
+  assert.equal(plan.item.artist, 'Author'); assert.equal(plan.item.albumTitle, 'Book');
+  assert.equal(plan.selection!.collectionNarrator, 'Narrator');
+  const timeline = bookTimeline(plan.selection);
+  assert.equal(timeline.chapters.length, 67);
+  assert.equal(timeline.duration, 300);
+  assert.equal(timeline.chapters[21]!.start, 84);
+  assert.equal(plan.item.bookTiming?.totalChapters, 67);
+  const replacement = offlineSpokenPlan(entry, undefined, { ...page, items: [{ ...page.items[0]!, id: last }] });
+  assert.equal(replacement.item.bookTiming, undefined);
+  const multipart = parseOfflinePlayback({ ...raw(), spoken: { entity: { kind: 'books', id: book }, lastPartId: last } }, downloadId);
+  const partial = offlineSpokenPlan(multipart, undefined, { ...page, items: [page.items[0]!, { ...page.items[0]!, id: last }] });
+  assert.equal(partial.selection?.parts?.length, 1);
+  assert.equal(bookTimeline(partial.selection).duration, 600);
+  assert.equal(bookTimeline(partial.selection).chapters.at(-1)?.available, false);
 });
 test('legacy podcasts infer only their exact imported or RSS identity', () => {
   const imported = offlineSpokenPlan(parseOfflinePlayback({ ...raw(), mediaKind: 'podcast' }, downloadId));

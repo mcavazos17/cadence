@@ -17,8 +17,12 @@ test('resuming a prepared book retains its decoder and a changed grant opens a n
   const book: MediaQueueItem = { ...item(), mediaKind: 'audiobook' };
   await controller.setQueue([book], 0, 41);
   const original = driver.queue;
-  await controller.setQueue([book], 0, 41, true);
+  const rich = { ...book, artist: 'Book author', albumTitle: 'Exact book',
+    bookTiming: { firstChapter: 1, starts: [0, 60], totalChapters: 2, duration: 130 } };
+  await controller.setQueue([rich], 0, 41, true);
   assert.equal(driver.queue, original);
+  assert.equal(controller.getSnapshot().queue[0]?.artist, 'Book author');
+  assert.deepEqual(controller.getSnapshot().queue[0]?.bookTiming?.starts, [0, 60]);
   assert.deepEqual(driver.seekTargets, []);
   await controller.setQueue([book], 0, 65, true);
   assert.deepEqual(driver.seekTargets, [65]);
