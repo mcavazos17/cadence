@@ -470,14 +470,20 @@ export default function Cadence() {
     void load();
   }, [load]);
   const deletionGeneration = generation.current;
-  function checkDeletionSession() {
+  const checkDeletionSession = useCallback(() => {
     const current = session.listeningIdentity;
     if (deletionGeneration !== generation.current || !scopeKey || !current || scopeKey !== JSON.stringify([
       current.origin, current.serverId, current.libraryId, current.principalId, current.deviceSessionId,
     ])) throw new SessionError('superseded');
-  }
-  const musicDeletion = scopeKey && session.capabilities.includes('music-deletion') ? {
-    allowed: async () => { checkDeletionSession(); return session.musicDeletionAllowed(); },
+  }, [scopeKey, deletionGeneration]);
+  const eligibility = useCallback(async (id: string) => {
+    checkDeletionSession();
+    const status = await session.musicDeletionEligibility(id);
+    checkDeletionSession();
+    return status;
+  }, [checkDeletionSession]);
+  const musicDeletion = scopeKey && session.capabilities.includes('music-deletion') && session.capabilities.includes('music-deletion-eligibility') ? {
+    eligibility,
     remove: async (id: string) => {
       checkDeletionSession();
       await session.deleteMusicTrack(id);

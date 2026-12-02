@@ -185,11 +185,11 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
 }
 
 test('only an accepted delete refreshes the library and a retained confirmation cannot target another account', async () => {
-  const f = harness(['device-sessions', 'music-deletion']);
+  const f = harness(['device-sessions', 'music-deletion', 'music-deletion-eligibility']);
   await f.start(); await f.enroll(originA); await f.settle();
   const action = f.render().browser!.musicDeletion!;
-  f.handlers.set('/music-deletion/permission', async () => json({ allowed: true }));
-  assert.equal(await action.allowed(), true);
+  f.handlers.set('/tracks/' + idA + '/deletion-eligibility', async () => json({ status:'deletable' }));
+  assert.equal(await action.eligibility(idA), 'deletable');
   f.handlers.set('/tracks/' + idA, async () => json({}, 409));
   await assert.rejects(action.remove(idA), { code: 'track_not_deletable' });
   assert.deepEqual(f.deletionCalls, []);

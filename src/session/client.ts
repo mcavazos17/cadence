@@ -27,6 +27,7 @@ export type SavedSession = Omit<TokenEnvelope, 'tokenType' | 'accessToken' | 'ac
 export interface CredentialVault { read(): Promise<SavedSession | null>; write(value: SavedSession): Promise<void>; clear(): Promise<void> }
 export interface Track { id: string; title: string; artist?: string; album?: string; albumId?: string; durationMs?: number; available: boolean }
 export interface TrackPage { items: Track[]; total: number; nextCursor?: string }
+export type MusicDeletionEligibility = 'deletable' | 'read-only' | 'unavailable';
 export type FetchTransport = (url: string, init: RequestInit) => Promise<Response>;
 type ArtworkResponse = { bytes: Uint8Array; mime: 'image/jpeg' | 'image/png'; credit?: ArtworkCredit };
 interface RequestContext { origin?: string; generation: number }
@@ -231,7 +232,7 @@ export class SessionClient {
       this.check(context.generation);
       if (response.redirected || (response.url && new URL(response.url).origin !== context.origin)) throw new SessionError('network');
       if (response.status === 401) throw new SessionError('approval_required');
-      if (deletingTrack && response.status === 403) throw new SessionError('music_deletion_denied');
+      if ((deletingTrack || path.endsWith('/deletion-eligibility')) && response.status === 403) throw new SessionError('music_deletion_denied');
       if (deletingTrack && response.status === 409) throw new SessionError('track_not_deletable');
       if (deletingTrack && response.status === 503) throw new SessionError('deletion_unavailable');
       const missingTrack = deletingTrack && response.status === 404;
@@ -658,6 +659,7 @@ export class SessionClient {
   }
   async deleteMusicTrack(trackId: string): Promise<'deleted' | 'absent'> {
     if (!uuid(trackId)) throw new SessionError('invalid_response');
+    this.requireCapability('music-deletion-eligibility');
     try { await this.accountRequest('music-deletion', '/tracks/' + trackId, { method: 'DELETE' }); }
     catch (error) {
       if (error instanceof SessionError && error.code === 'track_not_found') return 'absent';
@@ -665,6 +667,12 @@ export class SessionClient {
       throw error;
     }
     return 'deleted';
+  }
+  async musicDeletionEligibility(trackId: string): Promise<MusicDeletionEligibility> {
+    if (!uuid(trackId)) throw new SessionError('invalid_response');
+    const { status } = object(await this.accountRequest('music-deletion-eligibility', '/tracks/' + trackId + '/deletion-eligibility'));
+    if (status !== 'deletable' && status !== 'read-only' && status !== 'unavailable') throw new SessionError('invalid_response');
+    return status;
   }
   async createCastQueue(sources: readonly string[]) {
     const origin = this.origin;

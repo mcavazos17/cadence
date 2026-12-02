@@ -1,5 +1,7 @@
 # Cadence mobile: implementation handoff
 
+**Android build 55.** Opening a song’s actions checks its deletion eligibility with Cadence Server. Songs from protected library folders show “Stored in your read-only music library.” The permanent deletion action requires a positive result for that song and device.
+
 **Android build 54.** The audiobook Continue listening card uses the same themed glass as the other Home panels, including the opaque fallback for reduced transparency.
 
 **Android build 53.** Home shows the last-played audiobook in a compact Continue listening card. Tap its jacket for chapters or Resume to play. Monday Mix has a new cassette photograph on the shelf and mix page. The full player slides up from the bottom and slides back down when dismissed. With reduced motion enabled, it opens directly.

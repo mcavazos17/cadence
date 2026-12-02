@@ -83,7 +83,7 @@ test('music deletion requires an advertised capability and separates permission 
   assert.ok(!legacy.calls.some(c => c.init.method === 'DELETE'));
   let reply = new Response(null, { status: 204 });
   const f = await enrolled(setup(async (url, init) => {
-    if (url.endsWith('/capabilities')) return json({ ...capability, capabilities: ['device-sessions', 'music-deletion'] });
+    if (url.endsWith('/capabilities')) return json({ ...capability, capabilities: ['device-sessions', 'music-deletion','music-deletion-eligibility'] });
     if (url.endsWith('/sessions/enroll')) return json(token());
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer fixture-access');
     if (url.endsWith('/music-deletion/permission')) return json({ allowed: false });
@@ -100,6 +100,28 @@ test('music deletion requires an advertised capability and separates permission 
     reply = json({}, status);
     await assert.rejects(f.client.deleteMusicTrack(id), { code });
   }
+});
+
+test('track deletion eligibility requires the new server capability and validates the per-track response', async () => {
+  const id='11111111-1111-4111-8111-111111111111';
+  let upgraded=false, reply=json({status:'deletable'});
+  const f=await enrolled(setup(async (url,init) => {
+    if (url.endsWith('/capabilities')) return json({...capability,capabilities:['device-sessions','music-deletion',...(upgraded?['music-deletion-eligibility']:[])]});
+    if (url.endsWith('/sessions/enroll')) return json(token());
+    assert.ok(url.endsWith('/tracks/'+id+'/deletion-eligibility')); assert.equal(init.method,undefined);
+    assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-access'); return reply;
+  }));
+  await assert.rejects(f.client.musicDeletionEligibility(id),{code:'incompatible'});
+  await assert.rejects(f.client.deleteMusicTrack(id),{code:'incompatible'});
+  upgraded=true; await f.client.refreshCapabilities();
+  await assert.rejects(f.client.musicDeletionEligibility('../tracks'),{code:'invalid_response'});
+  for (const status of ['deletable','read-only','unavailable']) {
+    reply=json({status}); assert.equal(await f.client.musicDeletionEligibility(id),status);
+  }
+  reply=json({allowed:true}); await assert.rejects(f.client.musicDeletionEligibility(id),{code:'invalid_response'});
+  reply=json({status:'unknown'}); await assert.rejects(f.client.musicDeletionEligibility(id),{code:'invalid_response'});
+  reply=json({},403); await assert.rejects(f.client.musicDeletionEligibility(id),{code:'music_deletion_denied'});
+  assert.ok(!f.calls.some(c=>c.init.method==='DELETE'));
 });
 
 class NativeAuthorityFake implements NativeSessionAuthority {

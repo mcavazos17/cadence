@@ -1,12 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { SessionError } from '../session/client';
+import { SessionError, type MusicDeletionEligibility } from '../session/client';
 import { ActionButton, Label } from './components';
 import { MotionPressable } from './Motion';
 import { useCadenceTheme } from './theme';
 
 export interface MusicDeletion {
-  allowed: () => Promise<boolean>;
+  eligibility: (trackId: string) => Promise<MusicDeletionEligibility>;
   remove: (trackId: string) => Promise<void>;
 }
 
@@ -15,34 +15,56 @@ export function DeleteTrackAction({ track, deletion, onDone, onCancel, children 
   track: { id: string; title: string; artist?: string }; deletion: MusicDeletion; onDone: () => void; onCancel?: () => void;
 }>) {
   const { colors } = useCadenceTheme();
+  const { eligibility } = deletion;
+  const [revision, setRevision] = useState(0);
+  const [inspection, setInspection] = useState<{
+    trackId: string; reader: MusicDeletion['eligibility']; revision: number; ticket: number; status: MusicDeletionEligibility;
+  }>();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
   const pending = useRef(false);
-  const label = confirm ? 'Permanently delete song' : 'Delete from server…';
+  const visit = useRef(0);
+  useEffect(() => {
+    const ticket = ++visit.current;
+    pending.current = false; setBusy(false); setConfirm(false);
+    void eligibility(track.id).then(status => {
+      if (visit.current === ticket) setInspection({trackId:track.id, reader:eligibility, revision, ticket, status});
+    }).catch(() => { /* Keep ordinary song actions available when the status cannot be verified. */ });
+    return () => { ++visit.current; };
+  }, [track.id, eligibility, revision]);
+  const status = inspection?.trackId === track.id && inspection.reader === eligibility && inspection.revision === revision
+    ? inspection.status : undefined;
+  const canDelete = status === 'deletable';
+  const confirming = canDelete && confirm;
+  const label = confirming ? 'Permanently delete song' : 'Delete from server…';
   async function press() {
-    if (pending.current) return;
+    if (!canDelete || inspection?.ticket !== visit.current || pending.current) return;
+    if (!confirming) { setConfirm(true); setMessage(undefined); return; }
+    const ticket = visit.current;
     pending.current = true; setBusy(true); setMessage(undefined);
     try {
-      if (confirm) { await deletion.remove(track.id); onDone(); }
-      else if (await deletion.allowed()) setConfirm(true);
-      else setMessage(new SessionError('music_deletion_denied').message);
+      await deletion.remove(track.id);
+      if (ticket === visit.current) onDone();
     } catch (failure) {
+      if (ticket !== visit.current) return;
       setConfirm(false);
       setMessage(failure instanceof SessionError ? failure.message : 'Could not confirm this change. Refresh your library and try again.');
-    } finally { pending.current = false; setBusy(false); }
+      setRevision(n => n + 1);
+    } finally { if (ticket === visit.current) { pending.current = false; setBusy(false); } }
   }
   return <View style={styles.group}>
-    {!confirm && children}
-    {confirm && <Label accessibilityLiveRegion="polite">Permanently delete “{track.title}”{track.artist ? ' by ' + track.artist : ''} from Cadence Server? This deletes its stored music files and song metadata for everyone using this library.</Label>}
-    {message && <Label tone="error" accessibilityLiveRegion="polite">{message}</Label>}
-    <MotionPressable accessibilityRole="button" accessibilityLabel={label} disabled={busy}
+    {!confirming && children}
+    {status === 'read-only' && <Label tone="secondary" accessibilityLiveRegion="polite">Stored in your read-only music library.</Label>}
+    {confirming && <Label accessibilityLiveRegion="polite">Permanently delete “{track.title}”{track.artist ? ' by ' + track.artist : ''} from Cadence Server? This deletes its stored music files and song metadata for everyone using this library.</Label>}
+    {message && status !== 'read-only' && <Label tone="error" accessibilityLiveRegion="polite">{message}</Label>}
+    {canDelete && <MotionPressable accessibilityRole="button" accessibilityLabel={label} disabled={busy}
       accessibilityState={{ busy, disabled: busy }} onPress={() => void press()}
       style={[styles.action, { borderColor: colors.error, opacity: busy ? .6 : 1 }]}>
       <Label tone="error" style={styles.text}>{label}</Label>
-    </MotionPressable>
-    {confirm && <ActionButton secondary label="Keep song" disabled={busy} onPress={() => setConfirm(false)} />}
-    {!confirm && onCancel && <ActionButton secondary label="Cancel" onPress={onCancel} />}
+    </MotionPressable>}
+    {confirming && <ActionButton secondary label="Keep song" disabled={busy} onPress={() => setConfirm(false)} />}
+    {!confirming && onCancel && <ActionButton secondary label="Cancel" onPress={onCancel} />}
   </View>;
 }
 const styles = StyleSheet.create({

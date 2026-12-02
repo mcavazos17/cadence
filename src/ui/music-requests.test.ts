@@ -53,22 +53,53 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     unmount() { slots.forEach(slot => slot?.cleanup?.()); }, foreground(value: boolean) { stateListeners.forEach(fn => fn(value ? 'active' : 'background')); }, timers };
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-test('deleting music requires separate permission and confirmation taps; keeping the song sends no mutation', async () => {
+test('track menus keep ordinary controls during lookup and offer deletion only after eligibility is verified', async () => {
   const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
-  const deleted: string[] = []; let allowed = false, done = 0;
+  const deleted: string[] = [];
+  let ready!: (status: string) => void, done = 0, reads = 0;
   const props = { track: { id: id(4), title: 'Ocean', artist: 'Synthetic Artist' }, deletion: {
-    allowed: async () => allowed, remove: async (trackId: string) => { deleted.push(trackId); },
-  }, onDone: () => { done++; } };
+    eligibility: async () => { reads++; return new Promise<string>(resolve => { ready = resolve; }); },
+    remove: async (trackId: string) => { deleted.push(trackId); },
+  }, onDone: () => { done++; }, children: {type:'ActionButton',props:{label:'Download'}} };
+  const noDelete = () => assert.ok(!walk(f.render(props)).some(n => n.props?.accessibilityLabel === 'Delete from server…'));
   const press = (label: string) => find(f.render(props), p => (p.label ?? p.accessibilityLabel) === label).props.onPress();
-  press('Delete from server…'); await tick();
-  assert.ok(find(f.render(props), p => typeof p.children === 'string' && /Enable music deletion/.test(p.children)));
+  noDelete(); assert.ok(find(f.render(props), p => p.label === 'Download')); assert.equal(reads,1);
+  ready('read-only'); await tick(); noDelete();
+  assert.ok(find(f.render(props), p => p.children === 'Stored in your read-only music library.'));
+  props.track = { ...props.track, id:id(5) }; noDelete();
+  assert.ok(!walk(f.render(props)).some(n => n.props?.children === 'Stored in your read-only music library.'));
+  ready('deletable'); await tick();
   assert.deepEqual(deleted, []);
-  allowed = true; press('Delete from server…'); await tick(); press('Keep song'); await tick();
+  press('Delete from server…'); press('Keep song');
   assert.deepEqual(deleted, []);
-  press('Delete from server…'); await tick();
+  press('Delete from server…');
   const confirm = find(f.render(props), p => p.accessibilityLabel === 'Permanently delete song');
   confirm.props.onPress(); confirm.props.onPress(); await tick();
-  assert.deepEqual(deleted, [id(4)]); assert.equal(done, 1);
+  assert.deepEqual(deleted, [id(5)]); assert.equal(done, 1);
+});
+test('late eligibility, unavailable responses and refused deletes cannot enable a stale destructive action', async () => {
+  const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
+  let done!: (status: string) => void; let mutations=0;
+  const props = { track: {id:id(2),title:'First'}, deletion:{
+    eligibility: () => new Promise<string>(resolve => { done = resolve; }),
+    remove: async () => { mutations++; throw new SessionError('track_not_deletable'); },
+  }, onDone: () => assert.fail('refused deletion') };
+  const offered = () => walk(f.render(props)).find(n => n.props?.accessibilityLabel === 'Delete from server…');
+  assert.equal(offered(),undefined);
+  const first=done;
+  props.track={id:id(3),title:'Second'};
+  assert.equal(offered(),undefined);
+  done('unavailable'); first('deletable'); await tick(); assert.equal(offered(),undefined);
+  props.deletion.eligibility=async () => {throw new Error('offline');};
+  assert.equal(offered(),undefined); await tick(); assert.equal(offered(),undefined);
+  let status='deletable';
+  props.deletion.eligibility=async () => status;
+  assert.equal(offered(),undefined); await tick(); offered()!.props.onPress();
+  status='read-only';
+  const stale=find(f.render(props),p=>p.accessibilityLabel==='Permanently delete song');
+  stale.props.onPress(); await tick(); assert.equal(offered(),undefined); await tick(); assert.equal(offered(),undefined);
+  assert.ok(find(f.render(props),p=>p.children==='Stored in your read-only music library.'));
+  stale.props.onPress(); await tick(); assert.equal(mutations,1);
 });
 test('audiobook search reviews an edition, reuses the original operation after a lost response, and opens the spoken book', async () => {
   const f = fixture('./AudiobookRequests.tsx', 'AudiobookRequests');
