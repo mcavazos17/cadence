@@ -60,7 +60,7 @@ export function DeleteTrackAction({ track, book = false, deletion, onDone, onCan
     {!confirming && children}
     {status === 'read-only' && <Label tone="secondary" accessibilityLiveRegion="polite">{book ? 'Stored in your read-only audiobook library.' : 'Stored in your read-only music library.'}</Label>}
     {status === 'seeding' && <Label accessibilityRole="alert" accessibilityLiveRegion="polite">{seedingNotice}</Label>}
-    {confirming && <Label accessibilityLiveRegion="polite">Permanently delete “{track.title}”{track.artist ? ' by ' + track.artist : ''} from Cadence Server? {book ? 'This deletes all its stored audio files, chapters, listening progress, bookmarks and book metadata' : 'This deletes its stored music files and song metadata'} for everyone using this library.</Label>}
+    {confirming && <Label accessibilityLiveRegion="polite">Permanently delete “{track.title}”{track.artist ? ' by ' + track.artist : ''} from Cadence Server? {book ? 'This deletes the book, its chapters, bookmarks, listening progress and audio files used only by this book for everyone in this library. Audio files used by another library item are kept.' : 'This deletes its stored music files and song metadata for everyone using this library.'}</Label>}
     {message && status !== 'read-only' && status !== 'seeding' && <Label tone="error" accessibilityRole="alert" accessibilityLiveRegion="polite">{message}</Label>}
     {canDelete && <MotionPressable accessibilityRole="button" accessibilityLabel={label} disabled={busy}
       accessibilityState={{ busy, disabled: busy }} onPress={() => void press()}

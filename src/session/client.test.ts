@@ -145,6 +145,34 @@ test('audiobook deletion verifies the whole book and recognizes the seeding race
   reply = new Response(null, {status:204}); assert.equal(await f.client.deleteAudiobook(id), 'deleted');
 });
 
+test('media deletion allows sequential torrent checks and still aborts stalled requests', async t => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  let sendSignal!: (signal: AbortSignal) => void;
+  const f = await enrolled(setup(async (url, init) => {
+    if (url.endsWith('/capabilities')) return json({...capability, capabilities:['device-sessions','music-deletion','music-deletion-eligibility','torrent-protected-deletion']});
+    if (url.endsWith('/sessions/enroll')) return json(token());
+    const signal = init.signal!;
+    sendSignal(signal);
+    return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(new Error('timeout')), {once:true}));
+  }));
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const book of [false, true]) {
+    for (const remove of [false, true]) {
+      const arrived = new Promise<AbortSignal>(resolve => { sendSignal = resolve; });
+      const request = remove ? (book ? f.client.deleteAudiobook(id) : f.client.deleteMusicTrack(id))
+        : (book ? f.client.bookDeletionEligibility(id) : f.client.musicDeletionEligibility(id));
+      const signal = await arrived;
+      const deadline = (remove ? 12 : 5) * 60_000;
+      t.mock.timers.tick(deadline - 1);
+      assert.equal(signal.aborted, false);
+      const rejected = assert.rejects(request, {code:remove ? 'deletion_uncertain' : 'network'});
+      t.mock.timers.tick(1);
+      assert.equal(signal.aborted, true);
+      await rejected;
+    }
+  }
+});
+
 class NativeAuthorityFake implements NativeSessionAuthority {
   initialized = false;
   current: TokenEnvelope | null = null;

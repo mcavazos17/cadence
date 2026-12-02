@@ -224,7 +224,10 @@ export class SessionClient {
     const review = path.startsWith(RECORDING_REVIEW_PATH + '/') || path.startsWith(RECORDING_REVIEW_PATH + '?');
     const approval = review && init.method === 'POST' && path.endsWith('/approve');
     const searching = review && /\/candidates(?:\?|$)/.test(path);
-    const timeoutMs = youtubeImport || approval ? 13 * 60_000 : searching ? 45_000 : path === '/music-requests/shared/download' ? 600000
+    // A whole book can require three 45-second torrent inventory reads during inspection.
+    // Removal checks again around staging and unlinking, and hashes the book's audio files.
+    const timeoutMs = deletingMedia ? 12 * 60_000 : path.endsWith('/deletion-eligibility') ? 5 * 60_000
+      : youtubeImport || approval ? 13 * 60_000 : searching ? 45_000 : path === '/music-requests/shared/download' ? 600000
       : path === '/podcasts/subscriptions' && init.method === 'POST' ? 45000 : 15000;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {

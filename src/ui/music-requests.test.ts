@@ -93,7 +93,9 @@ test('songs and whole books explain seeding, keep ordinary actions, and announce
     f.render(props); await tick(); blocked(); assert.equal(calls,0);
     status='deletable'; props.deletion.eligibility = async () => status;
     f.render(props); await tick(); press('Delete from server…'); press('Keep '+noun); assert.equal(calls,0);
-    press('Delete from server…'); press('Permanently delete '+noun); await tick(); f.render(props); await tick();
+    press('Delete from server…');
+    if (book) assert.ok(find(f.render(props), p => Array.isArray(p.children) && p.children.join('').includes('Audio files used by another library item are kept.')));
+    press('Permanently delete '+noun); await tick(); f.render(props); await tick();
     blocked(); assert.equal(calls,1);
   }
 });
