@@ -119,7 +119,7 @@ export function SpotifyReviewPicker({
       ? 180
       : Math.max(85, Math.min(166, width * (fontScale >= 1.4 ? 0.29 : 0.4)));
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
+    <View style={styles.root}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}

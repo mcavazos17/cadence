@@ -25,7 +25,7 @@ function plan(linked = true) {
     title: 'Saved part', durationSeconds: 120, spoken: linked ? { entity, lastPartId: last } : undefined,
     source: { kind: 'offline', uri: `content://com.cadence.mobile.offline/media/${downloadId}`, headers: {} } }, downloadId));
 }
-function fixture(runEffects = false, getPlaybackBook: () => Promise<SpokenSelection | undefined> = async () => undefined) {
+function fixture(runEffects = false, getPlaybackBook: () => Promise<SpokenSelection | undefined> = async () => undefined, journalAvailable = true) {
   const scope = { origin: 'https://fixture.invalid', serverId: 'server', libraryId: 'library', principalId: 'owner', deviceSessionId: 'device' };
   let sequence = 0, point: ProgressPoint = { ...EMPTY_PROGRESS }; const disk = new Map<string, string>();
   const journal = new ListeningJournal(scope, { currentScope: async () => scope,
@@ -58,7 +58,7 @@ function fixture(runEffects = false, getPlaybackBook: () => Promise<SpokenSelect
   };
   const module = { exports: {} as { useSpokenProgress: typeof useSpokenProgress } };
   const imports: Record<string, unknown> = { react: hooks, 'react-native': { AppState: { addEventListener: () => ({ remove() {} }) } },
-    '../playback': { playback }, './native': { getListeningJournal: async () => journal, getPlaybackBook }, './playback-recorder': { ListeningPlaybackRecorder },
+    '../playback': { playback }, './native': { getListeningJournal: async () => journalAvailable ? journal : undefined, getPlaybackBook }, './playback-recorder': { ListeningPlaybackRecorder },
     './selection': { resumeSpokenSelection }, './recovery': recovery, './offline-spoken': { OfflineSpokenError }, './position': { boundedPositionMs, MAX_POSITION_SECONDS, resumePositionMs },
     '../offline/queue-journal': { readQueueJournal: async () => undefined, setQueueSpokenContext: (value: NativeProgressContext | null) => { contexts.push(value); return true; } } };
   runInNewContext(compiled, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
@@ -74,6 +74,13 @@ test('actual progress hook resumes a fresh offline part and binds its true colle
   const context = f.contexts.at(-1)!;
   assert.equal(context!.entity.id, book); assert.deepEqual(Array.from(context!.partIds), [part]); assert.equal(context!.lastPartId, last);
   assert.equal(f.render().presentation.markComplete, undefined, 'a non-final downloaded part cannot complete the book');
+});
+test('a downloaded chapter starts at its own offset even when the progress journal is unavailable', async () => {
+  const f = fixture(false, undefined, false), selected = plan();
+  const chosen = { ...selected.selection!, resume: false, startSeconds: 60 };
+  const hook = f.render();
+  assert.equal((await hook.prepareOffline(selected, f.retry, chosen))?.selection.startSeconds, 60);
+  await assert.rejects(hook.prepareOffline(selected, f.retry, { ...chosen, startSeconds: 125 }), /outside this downloaded part/);
 });
 test('cold restored single-file book exposes its embedded chapter, author and full duration without a progress binding', async () => {
   const selected = plan();

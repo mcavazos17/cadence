@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as spoken from '../session/spoken';
 import * as presentation from './spoken-presentation';
 import { PodcastLandingData } from './podcast-landing-data';
+import type { BookSpotlight } from './BookCoverRoute';
 import type { SpokenBrowserActions } from './SpokenBrowser';
 import type { ProgressPoint } from '../listening/types';
 const book = '00000000-0000-4000-8000-000000000001', part = '00000000-0000-4000-8000-000000000002', last = '00000000-0000-4000-8000-000000000003';
@@ -26,7 +27,7 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
-function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, active = true) {
+function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, active = true, spotlight?: BookSpotlight) {
   const backHandlers = new Set<() => boolean>();
   const slots: any[] = [], effects: (() => void)[] = []; let cursor = 0;
   const hooks = {
@@ -45,6 +46,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
     'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../session/spoken': spoken,
     './components': Object.fromEntries(['ActionButton', 'IconButton', 'Label', 'Notice', 'SectionHeading', 'Title'].map(name => [name, name]).concat([['durationLabel', (value: number) => String(value)] as any])),
+    './ListeningShelf':{ListenArtwork:'ListenArtwork'}, './MidnightBackdrop':{MidnightBackdrop:'MidnightBackdrop'}, './glass':{glassMaterial:()=>({})},
     './Icons': { Icon: 'Icon' }, './theme': { useCadenceTheme: () => ({ colors: {}, reducedMotion: true }) }, './AudiobookRequests': { AudiobookRequests: 'AudiobookRequests' },
     './FeedSubscription': { FeedSubscription: 'FeedSubscription' }, './SpokenArtwork': { SpokenArtwork: 'SpokenArtwork' }, './SpokenImportHelp': { SpokenImportHelp: 'SpokenImportHelp' }, './spoken-presentation': presentation, './PodcastLanding': { PodcastLanding: 'PodcastLanding' }, './podcast-landing-data': { PodcastLandingData },
   };
@@ -52,7 +54,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   const source = ts.transpileModule(readFileSync(new URL('./SpokenBrowser.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   runInNewContext(source, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
   let searchSignal = 0, requestsSignal = 0;
-  const render = () => { cursor = 0; const value = module.exports.SpokenBrowser({ kind, actions, active, searchSignal, requestsSignal }); effects.splice(0).forEach(fn => fn()); return value; };
+  const render = () => { cursor = 0; const value = module.exports.SpokenBrowser({ kind, actions, active, spotlight, searchSignal, requestsSignal }); effects.splice(0).forEach(fn => fn()); return value; };
   return { render, search: () => { searchSignal++; }, requests: () => { requestsSignal++; }, setActive: (value: boolean) => { active = value; }, backHandlers,
     replayEffects: () => { for (const slot of slots) if (slot && Object.hasOwn(slot, 'deps')) { slot.cleanup?.(); slot.cleanup = undefined; slot.deps = undefined; } },
   };
@@ -261,4 +263,66 @@ test('the contextual podcast search opens the directory and Android Back returns
   assert.equal(f.render().props!.directory, 'open');
   assert.equal([...f.backHandlers].at(-1)!(), true);
   assert.equal(f.render().props!.directory, 'closed');
+});
+
+const recentBook: BookSpotlight['item'] = {
+  id: book, title: 'Morning Star', artist: 'Pierce Brown', partId: part, mediaKind: 'audiobook',
+  progressKind: 'books', positionSeconds: 46, playedAt: 2, downloadId: 'local-file',
+};
+const bookDetail = { kind:'books', id:book, title:'Morning Star', author:'Pierce Brown', parts:[
+  { assetId:part, title:'Volume one', durationMs:90000,
+    chapters:[{title:'Departure',startMs:0}, {title:'Arrival',startMs:45000}] },
+  { assetId:last, title:'Volume two', durationMs:30000, chapters:[{title:'Epilogue',startMs:0}] },
+] };
+function spotlight(onBack = () => {}) {
+  return { item:recentBook, anchor:{ current:null }, hideJacket:false, onBack };
+}
+
+test('opening a recent jacket fetches that book directly, leads with its current chapter and preserves earlier chapters', async () => {
+  const paths: string[] = [], plays: spoken.SpokenSelection[] = [];
+  let closed = false;
+  const f = fixture('books', { capabilities:['spoken-collections'],
+    request: async path => { paths.push(path); return bookDetail; }, play: async value => { plays.push(value); },
+  }, true, spotlight(() => { closed = true; }));
+  f.render(); await tick();
+  let tree = f.render(), list = find(tree, p => p.numColumns !== undefined).props!;
+  assert.deepEqual(paths, ['/spoken/books/' + book]);
+  assert.equal(plays.length, 0);
+  assert.deepEqual(Array.from(list.data, (r: any) => r.chapter.title), ['Arrival', 'Epilogue']);
+  const current = find(list.renderItem({item:list.data[0]}), p => p.accessibilityLabel === 'Play Arrival').props!;
+  assert.equal(current.accessibilityState.selected, true);
+  find(tree, p => p.accessibilityLabel === 'Show previous chapters').props!.onPress();
+  tree = f.render(); list = find(tree, p => p.numColumns !== undefined).props!;
+  assert.deepEqual(Array.from(list.data, (r: any) => r.ordinal), [1, 2, 3]);
+  find(tree, p => p.label === 'Back to Home').props!.onPress();
+  assert.equal(closed, true); assert.equal(plays.length, 0);
+});
+
+test('offline recent detail uses saved chapters, seeks the downloaded part, and can resume an older download without metadata', async () => {
+  const pages = [spoken.parseSpoken(bookDetail, {kind:'book', id:book}), undefined];
+  for (const page of pages) {
+    const reads: string[] = [], selections: spoken.SpokenSelection[] = [], resumes: string[] = [];
+    const f = fixture('books', { capabilities:[], offline:true,
+      request: async () => { throw Error('An offline detail made a network request'); },
+      readOfflineBook: async item => { reads.push(item.id); return page; },
+      playOfflineChapter: async (_item, selection) => { selections.push(selection); },
+      playRecent: async item => { resumes.push(item.id); },
+      play: async () => { throw Error('Unexpected remote play'); },
+    }, true, spotlight());
+    f.render(); await tick();
+    const tree = f.render();
+    assert.deepEqual(reads, [book]);
+    if (page) {
+      const list = find(tree, p => p.numColumns !== undefined).props!;
+      const chapter = find(list.renderItem({ item:list.data[0] }), p => p.accessibilityLabel === 'Play Arrival').props!;
+      assert.equal(chapter.disabled, false); chapter.onPress(); await tick();
+      assert.equal(selections[0]?.startSeconds, 45);
+      const absent = find(list.renderItem({ item:list.data[1] }), p => p.accessibilityLabel === 'Play Epilogue').props!;
+      assert.equal(absent.disabled, true);
+    } else {
+      find(tree, p => p.message?.includes('Chapter details are unavailable offline'));
+    }
+    find(f.render(), p => p.label === 'Resume').props!.onPress(); await tick();
+    assert.deepEqual(resumes, [book]);
+  }
 });

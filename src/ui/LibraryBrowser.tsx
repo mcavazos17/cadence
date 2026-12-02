@@ -5,7 +5,7 @@ import type { Album, CatalogEntry, CatalogScope, CatalogSnapshot } from '../sess
 import { ActionButton, Artwork, CollectionLink, durationLabel, IconButton, Label, Notice, Title } from './components';
 import { Icon } from './Icons';
 import { MotionPressable } from './Motion';
-import { ListeningDeskTheme, useCadenceTheme } from './theme';
+import { useCadenceTheme } from './theme';
 import type { MusicRequestActions } from '../music-requests/types';
 import { MusicRequestsPanel } from './MusicRequestsPanel';
 import { AlbumProfile, ArtistProfile } from './ArtistProfile';
@@ -44,11 +44,10 @@ export function LibraryBrowser(props: Props) {
   // Enter each destination with its own tab and query before Android paints a frame.
   const scope = props.snapshot.scope;
   const destination = props.searchMode ? props.initialSearchSection ?? 'library' : 'browse';
-  const content = <BrowserContent key={JSON.stringify([destination, props.musicRequests?.scopeKey, scope.kind === 'artistTracks' ? scope.id : null])} {...props} />;
-  return scope.kind === 'artistTracks' ? <ListeningDeskTheme>{content}</ListeningDeskTheme> : content;
+  return <BrowserContent key={JSON.stringify([destination, props.musicRequests?.scopeKey, scope.kind === 'artistTracks' ? scope.id : null])} {...props} />;
 }
 function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentId, playing, onPlay, onPlayArtist, artistShelf, artistBackInHeader, onRefresh, onLoadMore, onDownload, onOpenDownloads, onSave, onOpenSaved, searchMode = false, initialSearchSection = 'library', onOpenRequests, musicRequests }: Props) {
-  const { colors } = useCadenceTheme();
+  const { colors, material } = useCadenceTheme();
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(340);
   const { scope, items, loading, loadingMore, error, total, nextCursor } = snapshot;
@@ -105,7 +104,7 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
     {!searchMode && !canGoBack ? <View style={styles.tabs} accessibilityRole="tablist">
       {([{ kind: 'albums', label: 'Albums' }, { kind: 'artists', label: 'Artists' }, { kind: 'tracks', label: 'Songs' }] as const).map(tab => <MotionPressable key={tab.kind} accessibilityRole="tab" accessibilityState={{ selected: selectedTab === tab.kind }} onPress={() => {
         Keyboard.dismiss(); setDraft(''); void onBrowse(tab.kind === 'tracks' ? { kind: 'tracks', query: '' } : { kind: tab.kind }, 'Your music', true);
-      }} style={[styles.tab, { backgroundColor: selectedTab === tab.kind ? colors.accent : 'transparent', borderColor: selectedTab === tab.kind ? colors.accent : colors.border }]}><Label style={[styles.tabLabel, { color: selectedTab === tab.kind ? colors.onAccent : colors.secondary }]}>{tab.label}</Label></MotionPressable>)}
+      }} style={[styles.tab, selectedTab === tab.kind ? material.selectedPill : material.pill]}><Label style={[styles.tabLabel, { color: selectedTab === tab.kind ? material.selectedText : colors.text }]}>{tab.label}</Label></MotionPressable>)}
       {onOpenSaved ? <IconButton name="heart" label="Open Favorites and playlists" onPress={onOpenSaved} /> : null}
     </View> : null}
     {canGoBack && !showingRequests && !(isArtist && artistBackInHeader) ? <View style={styles.heading}>
@@ -114,7 +113,7 @@ function BrowserContent({ snapshot, title, canGoBack, onBrowse, onBack, currentI
         <Label tone="secondary" style={styles.subtitle}>{loading ? 'Loading your library…' : counted(total, noun.slice(0, -1))}</Label></>}</View>
       <IconButton name="refresh" label="Refresh library" onPress={onRefresh} disabled={loading || loadingMore} />
     </View> : null}
-    {(scope.kind === 'tracks' || searchMode) && !(searchMode && searchSection === 'requests') ? <View style={[styles.search, { backgroundColor: colors.surface, borderColor: searchMode ? colors.highlight : colors.border }]}>
+    {(scope.kind === 'tracks' || searchMode) && !(searchMode && searchSection === 'requests') ? <View style={[styles.search, material.pill]}>
       <View style={styles.searchGlyph}><Icon name="search" size={20} color={colors.secondary} /></View>
       <TextInput value={draft} onChangeText={value => { setDraft(value); if (albumLookup) setAlbumLookup(undefined); }} onSubmitEditing={submit} maxLength={160} returnKeyType="search" autoCorrect={false} accessibilityLabel={showingRequests ? 'Find albums or tracks by title or artist' : 'Search songs by title, artist or album'} placeholder={showingRequests ? 'Artists, albums and songs' : 'Search your music'} placeholderTextColor={colors.secondary} selectionColor={colors.accent} style={[styles.searchInput, { color: colors.text }]} />
       {draft ? <IconButton name="close" label="Clear search" onPress={() => { setDraft(''); if (showingRequests) { setRequestQuery(''); setAlbumLookup(undefined); } else void onBrowse({ kind: 'tracks', query: '' }, 'Your music', true); }} /> : null}

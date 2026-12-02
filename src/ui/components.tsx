@@ -24,10 +24,10 @@ export function Title({ children, style }: React.PropsWithChildren<{ style?: Sty
 export function ActionButton({ label, accessibilityLabel = label, onPress, disabled = false, busy = false, secondary = false, icon, style }: {
   label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; busy?: boolean; secondary?: boolean; icon?: IconName; style?: StyleProp<ViewStyle>;
 }) {
-  const { colors } = useCadenceTheme();
+  const { colors, material } = useCadenceTheme();
   const color = secondary ? colors.text : colors.onAccent;
   return <MotionPressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
-    style={[styles.button, { backgroundColor: secondary ? 'transparent' : colors.accent, borderColor: secondary ? colors.border : 'transparent', opacity: disabled || busy ? .55 : 1 }, style]}>
+    style={[styles.button, secondary ? material.pill : { backgroundColor: colors.accent, borderColor: colors.accent }, { opacity: disabled || busy ? .55 : 1 }, style]}>
     {busy ? <ActivityIndicator color={color} accessibilityLabel="Working" /> : icon ? <Icon name={icon} color={color} size={20} /> : null}
     <Text allowFontScaling style={[styles.buttonText, { color }]}>{label}</Text>
   </MotionPressable>;
@@ -106,7 +106,8 @@ export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', s
   // or incidental public image request is created by the presentation layer.
   let hash = 0;
   for (const char of title.slice(0, 64)) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return <View style={[styles.artwork, { width: size, height: size, backgroundColor: localUri && !failed ? colors.raised : sleeveColors[hash % sleeveColors.length] }, style]}>
+  const matte = fit === 'contain' ? 'transparent' : colors.raised;
+  return <View style={[styles.artwork, { width: size, height: size, backgroundColor: localUri && !failed ? matte : sleeveColors[hash % sleeveColors.length] }, style]}>
     {localUri && !failed ? <Image key={localUri + (retrying ? ':retry' : '')} source={{ uri: localUri }} resizeMode={fit} fadeDuration={reducedMotion ? 0 : 140} style={StyleSheet.absoluteFill} onError={decodeFailed} accessible={false} importantForAccessibility="no" />
       : <View style={styles.coverFallback} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {size >= 92 ? <View style={[styles.sleeveRing, { width: size * 1.5, height: size * 1.5, borderRadius: size, top: -size * .65, right: -size * .7, borderWidth: size * .08 }]} /> : null}
@@ -125,8 +126,8 @@ export function CollectionLink({ icon, title, detail, onPress }: { icon: IconNam
 }
 
 export function Notice({ message, error = false, action, actionLabel }: { message: string; error?: boolean; action?: () => void; actionLabel?: string }) {
-  const { colors } = useCadenceTheme();
-  return <View style={[styles.notice, { backgroundColor: colors.soft }]} accessibilityLiveRegion={error ? 'polite' : 'none'}>
+  const { colors, material } = useCadenceTheme();
+  return <View style={[material.panel, styles.notice]} accessibilityLiveRegion={error ? 'polite' : 'none'}>
     <Icon name="info" color={error ? colors.error : colors.accent} size={20} />
     <View style={styles.noticeCopy}>
       <Label tone={error ? 'error' : 'primary'} style={styles.noticeText}>{message}</Label>
@@ -146,7 +147,7 @@ export function durationLabel(seconds: number | undefined) {
 const styles = StyleSheet.create({
   label: { fontSize: 15, lineHeight: 22 },
   title: { fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -.85 },
-  button: { minHeight: 48, borderRadius: 12, borderWidth: 1, paddingVertical: 11, paddingHorizontal: 18, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
+  button: { minHeight: 48, borderRadius: 28, borderWidth: 1, paddingVertical: 11, paddingHorizontal: 18, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
   buttonText: { flexShrink: 1, fontSize: 16, lineHeight: 22, fontWeight: '600', textAlign: 'center' },
   iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
   artwork: { overflow: 'hidden', borderRadius: 10, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },

@@ -2,11 +2,12 @@ import React, { memo, useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Slider from '@react-native-community/slider';
 import type { PlaybackController, PlaybackSnapshot, QueueItem } from '../contracts/playback';
-import { Artwork, durationLabel, IconButton, Label, Notice, Title, terminalFace } from './components';
+import { ActionButton, Artwork, durationLabel, IconButton, Label, Notice, Title, terminalFace } from './components';
 import { Icon } from './Icons';
 import { MotionPressable, MotionScene, MotionSelection } from './Motion';
 import { useCadenceTheme } from './theme';
-import { PlaybackOptions } from './PlaybackOptions';
+import { PlaybackOptionsSheet, type PlaybackSection } from './PlaybackOptions';
+import { MidnightBackdrop } from './MidnightBackdrop';
 import { DEFAULT_CONTROLS } from '../playback/controls';
 import { Bookmarks } from './Bookmarks';
 import { ListeningDetails } from './ListeningNotes';
@@ -17,7 +18,6 @@ import { SourceFacts, usePlayerSource } from './SourceFacts';
 import { ArtworkAtmosphere, PlayerArtistCard } from './PlayerVisuals';
 import { SavedPlaces } from './SavedPlaces';
 import { GlassSheet, SheetScrollView, SheetFlatList } from './GlassSheet';
-import { glassMaterial } from './glass';
 import { usePlayback } from '../playback';
 import { SongRail } from './SongRail';
 import { CastOutputButton } from '../cast/CastOutputButton';
@@ -70,8 +70,7 @@ export function LiveMiniPlayer(props: Omit<React.ComponentProps<typeof MiniPlaye
 export const MiniPlayer = memo(function MiniPlayer({ snapshot, commands, onExpand, expanded = false }: {
   snapshot: PlaybackSnapshot; commands: PlayerCommands; onExpand: () => void; expanded?: boolean;
 }) {
-  const { colors, appearance } = useCadenceTheme();
-  const glass = glassMaterial(colors, appearance);
+  const { colors, material: glass } = useCadenceTheme();
   const item = snapshot.queue[snapshot.index];
   if (!item) return null;
   const copy = playerCopy(item);
@@ -82,16 +81,15 @@ export const MiniPlayer = memo(function MiniPlayer({ snapshot, commands, onExpan
   const controls = snapshot.controls ?? DEFAULT_CONTROLS;
   const skipBack = () => void (commands.skipBackward ? commands.skipBackward() : commands.seek(Math.max(0, snapshot.positionSeconds - controls.skipBackwardSeconds)));
   const skipAhead = () => void (commands.skipForward ? commands.skipForward() : commands.seek(snapshot.positionSeconds + controls.skipForwardSeconds));
-  const miniTitle = item.mediaKind === 'audiobook' && item.albumTitle && item.title !== item.albumTitle ? item.title + ' · ' + item.albumTitle : copy.title;
   const progress =
     <View style={styles.compactSongRail}><SongRail key={identity} compact seconds={snapshot.positionSeconds}
       duration={snapshot.durationSeconds} running={playing} rate={controls.rate} /></View>;
-  return <View style={[styles.mini, expanded && styles.wideMini, { borderColor: glass.edge, borderTopColor: glass.highlight, backgroundColor: glass.surface }]}>
+  return <View style={[glass.panel, styles.mini, expanded && styles.wideMini]}>
     <View style={styles.miniBody}>
       <MotionPressable pressScale={.985} accessibilityRole="button" accessibilityLabel={`Open player. ${item.title}${item.artist ? `, ${item.artist}` : ''}`} onPress={onExpand} style={styles.miniOpen}>
         <MotionScene variant="artwork" destination={identity}><Artwork mediaKind={item.mediaKind} title={copy.title} uri={item.artworkUri} size={44} release={copy.release} kind={item.artworkRef?.kind} entityId={copy.coverId} albumId={item.artworkAlbumId} albumTrackId={item.catalogSource?.trackId} /></MotionScene>
         <MotionScene destination={identity} style={styles.miniCopy}>
-          <Label numberOfLines={1} style={styles.miniTitle}>{miniTitle}</Label>
+          <Label numberOfLines={1} style={styles.miniTitle}>{copy.title}</Label>
           <Label tone="secondary" numberOfLines={1} style={styles.miniSubtitle}>{busy ? 'Connecting to audio…' : copy.subtitle}</Label>
         </MotionScene>
       </MotionPressable>
@@ -113,14 +111,14 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
   chapter?: { title: string; endSeconds: number }; book?: SpokenSelection; onMarkComplete?: () => Promise<void>;
   bookmarks?: BookmarkContext; savedPlaces?: SavedPlacesContext; onCredit?: OpenCredit; onDownload?: (id: string) => void; onSave?: (id: string) => void;
 }) {
-  const { colors, appearance } = useCadenceTheme();
-  const glass = glassMaterial(colors, appearance);
+  const { colors, material: glass, solidSurfaces } = useCadenceTheme();
   const [width, setWidth] = useState(320);
   const { fontScale, height } = useWindowDimensions();
   const [seeking, setSeeking] = useState(false);
   const [seekValue, setSeekValue] = useState(0);
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [chapterError, setChapterError] = useState(false);
+  const [optionsSection, setOptionsSection] = useState<PlaybackSection>();
   const timeline = useMemo(() => bookTimeline(book), [book]);
   const item = snapshot.queue[snapshot.index];
   const source = usePlayerSource(item);
@@ -176,39 +174,42 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
     <Label tone="secondary" style={styles.time}>{!entry.available ? 'Unavailable' : entry.end === undefined ? '' : durationLabel(entry.end - entry.start)}</Label>
   </MotionPressable>;
   const previewStart = Math.max(0, Math.min(chapterIndex - 1, chapters.length - 4));
-  const artSize = Math.max(90, Math.min(isBook ? 175 : expanded ? 300 : 360, height * .35, width * (isBook ? .37 : .74)));
+  // Reserve the artwork frame before its file resolves; it stays centered at either Fold width.
+  const artWidth = Math.max(80, Math.min(width * .75, height * (isBook ? .32 : .37), expanded ? 310 : 360));
+  const artHeight = isBook ? Math.round(artWidth * 1.18) : artWidth;
   const cover = <MotionScene variant="artwork" destination={item.mediaKind + ':' + item.id}><Artwork mediaKind={item.mediaKind} uri={item.artworkUri} release={copy.release}
     kind={activeBook?.entity?.kind === 'books' ? 'books' : item.artworkRef?.kind}
     entityId={activeBook?.entity?.kind === 'books' ? activeBook.entity.id : copy.coverId}
-    albumId={item.artworkAlbumId} albumTrackId={item.catalogSource?.trackId} title={copy.title} size={artSize}
-    style={isBook ? { height: artSize * 1.26 } : [styles.heroArt, music && { height: Math.round(artSize * .86) }]} onDisplay={onCover} /></MotionScene>;
-  const identity = <><Title style={styles.trackTitle}>{copy.title}</Title><Label style={styles.artist}>{copy.subtitle}</Label></>;
+    albumId={item.artworkAlbumId} albumTrackId={item.catalogSource?.trackId} title={copy.title} size={artWidth}
+    style={[styles.heroArt, {height: artHeight}]} fit={isBook ? 'contain' : 'cover'} onDisplay={isBook ? undefined : onCover} /></MotionScene>;
+  const chapterTitle = currentChapter?.title || chapter?.title;
+  const chapterNumber = chapterIndex >= 0 ? sectionName + ' ' + (chapterIndex + 1) : undefined;
+  const deckTitle = chapterNumber && chapterTitle && chapterTitle !== chapterNumber ? chapterNumber + ' · ' + chapterTitle : chapterTitle || chapterNumber;
+  const timerChapter = timeline.hasChapterMarks && currentChapter?.end !== undefined
+    ? { title: currentChapter.title, endSeconds: currentChapter.end } : chapter;
+  const sleepActive = controls.sleep?.mode && controls.sleep.mode !== 'off';
+  const identity = <><Title style={styles.trackTitle}>{copy.title}</Title><Label tone="secondary" style={styles.artist}>{copy.subtitle}</Label></>;
 
   return <View style={[styles.player, { backgroundColor: colors.background }]} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-    {backdrop?.key === artKey && <ArtworkAtmosphere uri={backdrop.uri} />}
+    <MidnightBackdrop />
+    {!solidSurfaces && !isBook && backdrop?.key === artKey && <ArtworkAtmosphere uri={backdrop.uri} />}
     <View style={styles.playerHeader}>
       {onClose ? <IconButton name="down" label="Close player" onPress={onClose} /> : null}
       <View style={styles.headerSpace} /><CastOutputButton />
-      <PlaybackOptions snapshot={snapshot} commands={commands} chapter={chapter}
-        trigger={open => <IconButton name="more" label="Playback settings" onPress={open} />} />
+      {isBook && chapters.length > 0 && <IconButton name="queue" label={`Open ${sectionName.toLowerCase()} list`} onPress={() => setChaptersOpen(true)} />}
+      {bookmarks && <Bookmarks compact context={bookmarks} />}
+      <IconButton name="more" label="Playback settings" onPress={() => setOptionsSection('all')} />
     </View>
     <SheetScrollView contentContainerStyle={styles.playerScroll} showsVerticalScrollIndicator={false}>
-      <View style={[styles.hero, !isBook && styles.musicHero, fontScale >= 1.45 && styles.largeHero]}>{cover}
-        {isBook && <View style={[styles.bookIdentity, fontScale >= 1.45 && styles.stackedBookIdentity]}><Title style={styles.bookTitle}>{copy.title}</Title>
-          <Label>{copy.subtitle}</Label>{activeBook?.collectionNarrator && <Label tone="secondary" style={styles.album}>Narrated by {activeBook.collectionNarrator}</Label>}
-          {(currentChapter || chapter) && <View style={[styles.chapterHead, { borderColor: colors.border }]}>
-            {chapterIndex >= 0 && <Label tone="secondary" style={styles.time}>{sectionName} {chapterIndex + 1} of {chapters.length}</Label>}
-            <Label style={styles.chapterTitle}>{currentChapter?.title || chapter?.title || item.title}</Label>
-          </View>}</View>}
-      </View>
-      {!isBook && (
+      <View style={[styles.hero, {paddingTop: Math.min(48, height * .043)}]}>{cover}</View>
       <MotionScene destination={item.id} style={styles.titleRow}>
         {music && item.artist && onCredit ? <MotionPressable accessibilityRole="button" accessibilityLabel={`View artist ${item.artist}`} accessibilityHint={copy.title}
           style={styles.trackIdentity} onPress={() => onCredit(item, 'artist')}>{identity}</MotionPressable> : <View style={styles.trackIdentity}>{identity}</View>}
         {onSave && music && <IconButton name="heart" label={`Save ${item.title}`} onPress={() => onSave(item.id)} />}
-      </MotionScene>)}
-      <View style={styles.timeline}>
-        {isBook && <Label style={styles.time}>{chapters.length ? sectionName : 'Audio'} · {durationLabel(Math.max(0, displayPosition - start))} / {durationLabel(Math.max(0, end - start))}</Label>}
+      </MotionScene>
+      <View style={[glass.panel, styles.deck]}>
+        {isBook && deckTitle && <Label style={styles.chapterTitle}>{deckTitle}</Label>}
+        <View style={styles.timeline}>
         <PlaybackSlider
           identity={item.mediaKind + ':' + item.id} playing={!seeking && snapshot.status === 'playing'} rate={controls.rate}
           style={styles.slider} minimumValue={start} maximumValue={Math.max(start + 1, end)} step={1}
@@ -217,34 +218,38 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
           onSlidingStart={value => { setSeekValue(value); setSeeking(true); }} onValueChange={setSeekValue}
           onSlidingComplete={value => { void commands.seek(value).finally(() => setSeeking(false)); }}
         />
-        {!isBook && <View style={styles.times} accessible={false}>
-          <Label tone="secondary" style={styles.time}>{durationLabel(seeking ? seekValue : position)}</Label>
-          <Label tone="secondary" style={styles.time}>{duration ? durationLabel(duration) : '—'}</Label>
-        </View>}
-        {isBook && timeline.duration && elapsedBook !== undefined ? <View accessibilityRole="progressbar" accessibilityLabel="Book progress"
-          accessibilityValue={{ min: 0, max: 100, now: Math.min(100, Math.round(100 * elapsedBook / timeline.duration)) }}>
-          <Label style={styles.time}>Book · {durationLabel(elapsedBook)} / {durationLabel(timeline.duration)}</Label>
-          <View style={[styles.bookRail, { backgroundColor: colors.border }]}><View style={{ height: 4, width: `${Math.min(100, elapsedBook / timeline.duration * 100)}%`, backgroundColor: colors.secondary }} /></View>
-        </View> : null}
-      </View>
-      <View style={styles.transport}>
-        {music && <View style={styles.deskControl}><CastOutputButton /></View>}
-        {item.mediaKind === 'music' ? <IconButton name="previous" label="Previous track" size={28} onPress={() => void commands.previous()} disabled={snapshot.index <= 0 && position < 3 && !controls.shuffle && controls.repeat !== 'all'} /> : <MotionPressable accessibilityRole="button" accessibilityLabel={`Skip backward ${controls.skipBackwardSeconds} seconds`} onPress={() => void (commands.skipBackward ? commands.skipBackward() : commands.seek(Math.max(0, position - controls.skipBackwardSeconds)))} style={[styles.skipButton, { backgroundColor: colors.raised }]}><Label style={styles.skipLabel}>{'−' + controls.skipBackwardSeconds + 's'}</Label></MotionPressable>}
-        <MotionPressable accessibilityRole="button" accessibilityLabel={busy ? 'Audio is loading' : snapshot.status === 'playing' ? 'Pause' : 'Play'} accessibilityState={{ disabled: busy, busy }} disabled={busy}
-          onPress={() => void (snapshot.status === 'playing' ? commands.pause() : commands.play())}
-          style={[styles.playButton, { backgroundColor: colors.accent }]}>
-          {busy ? <ActivityIndicator color={colors.onAccent} /> : <Icon name={snapshot.status === 'playing' ? 'pause' : 'play'} size={30} color={colors.onAccent} />}
-        </MotionPressable>
-        {item.mediaKind === 'music' ? <IconButton name="next" label="Next track" size={28} onPress={() => void commands.next()} disabled={snapshot.index + 1 >= snapshot.queue.length && !controls.shuffle && controls.repeat !== 'all'} /> : <MotionPressable accessibilityRole="button" accessibilityLabel={`Skip forward ${controls.skipForwardSeconds} seconds`} onPress={() => void (commands.skipForward ? commands.skipForward() : commands.seek(position + controls.skipForwardSeconds))} style={[styles.skipButton, { backgroundColor: colors.raised }]}><Label style={styles.skipLabel}>{'+' + controls.skipForwardSeconds + 's'}</Label></MotionPressable>}
-        {music && <IconButton name="queue" label={`View queue, ${snapshot.queue.length} items`} onPress={onQueue} />}
+          <View style={styles.times}>
+            <Label tone="secondary" style={styles.time}>{isBook ? (chapters.length ? sectionName : 'Audio') + ' · ' : ''}{durationLabel(Math.max(0, displayPosition - start))}</Label>
+            <Label tone="secondary" style={styles.time}>{end > start ? durationLabel(end - start) : '—'}</Label>
+          </View>
+          {isBook && timeline.duration && elapsedBook !== undefined ? <View accessibilityRole="progressbar" accessibilityLabel="Book progress"
+            accessibilityValue={{ min: 0, max: 100, now: Math.min(100, Math.round(100 * elapsedBook / timeline.duration)) }}>
+            <Label style={styles.bookTime}>Book · {durationLabel(elapsedBook)} / {durationLabel(timeline.duration)}</Label>
+          </View> : null}
+        </View>
+        <View style={styles.transport}>
+          {music ? <View style={styles.deskControl}><CastOutputButton /></View> :
+            <MotionPressable accessibilityRole="button" accessibilityLabel={`Speed: ${controls.rate} times`} onPress={() => setOptionsSection('speed')}
+              style={[glass.pill, styles.smallControl]}><Label style={styles.speed}>{controls.rate}×</Label></MotionPressable>}
+          {music ? <IconButton name="previous" label="Previous track" size={28} onPress={() => void commands.previous()} disabled={snapshot.index <= 0 && position < 3 && !controls.shuffle && controls.repeat !== 'all'} /> :
+            <SkipButton seconds={controls.skipBackwardSeconds} onPress={() => void (commands.skipBackward ? commands.skipBackward() : commands.seek(Math.max(0, position - controls.skipBackwardSeconds)))} />}
+          <MotionPressable accessibilityRole="button" accessibilityLabel={busy ? 'Audio is loading' : snapshot.status === 'playing' ? 'Pause' : 'Play'} accessibilityState={{ disabled: busy, busy }} disabled={busy}
+            onPress={() => void (snapshot.status === 'playing' ? commands.pause() : commands.play())}
+            style={[styles.playButton, { backgroundColor: colors.accent }]}>
+            {busy ? <ActivityIndicator color={colors.onAccent} /> : snapshot.status === 'playing'
+              ? <View style={styles.pauseGlyph}><View style={[styles.pauseBar, {backgroundColor: colors.onAccent}]} /><View style={[styles.pauseBar, {backgroundColor: colors.onAccent}]} /></View>
+              : <View style={[styles.playGlyph, {borderLeftColor: colors.onAccent}]} />}
+          </MotionPressable>
+          {music ? <IconButton name="next" label="Next track" size={28} onPress={() => void commands.next()} disabled={snapshot.index + 1 >= snapshot.queue.length && !controls.shuffle && controls.repeat !== 'all'} /> :
+            <SkipButton forward seconds={controls.skipForwardSeconds} onPress={() => void (commands.skipForward ? commands.skipForward() : commands.seek(position + controls.skipForwardSeconds))} />}
+          {music ? <IconButton name="queue" label={`View queue, ${snapshot.queue.length} items`} onPress={onQueue} /> :
+            <MotionPressable accessibilityRole="button" accessibilityLabel={`Sleep timer: ${sleepActive ? 'on' : 'off'}`} onPress={() => setOptionsSection('sleep')}
+              style={[glass.pill, styles.smallControl]}><Icon name="moon" size={20} color={sleepActive ? colors.accent : colors.text} /></MotionPressable>}
+        </View>
       </View>
       {music && item.artist && <PlayerArtistCard artist={item.artist} artistId={source.record?.artist?.name === item.artist ? source.record.artist.id : undefined}
         onOpen={onCredit ? () => onCredit(item, 'artist') : undefined} />}
-      {!music && (isBook || savedPlaces) && <View style={styles.spokenActions}>
-        {isBook && <PlaybackOptions snapshot={snapshot} commands={commands} chapter={chapter} onMarkComplete={onMarkComplete} />}
-        {savedPlaces && <SavedPlaces context={savedPlaces} />}
-      </View>}
-      <View style={[styles.deskSheet, isBook && { borderWidth: 1, paddingHorizontal: 14, backgroundColor: glass.surface, borderColor: glass.edge }]}>
+      <View style={[glass.panel, styles.deskSheet]}>
         <View style={styles.sheetHeading}>
           <MotionPressable accessibilityRole="button" accessibilityLabel={isBook && chapters.length ? `View all ${sectionName.toLowerCase()}s` : 'View queue'}
             onPress={isBook && chapters.length ? () => setChaptersOpen(true) : onQueue} style={styles.sheetAction}>
@@ -253,7 +258,6 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
               {!isBook && <Label tone="secondary" style={styles.sheetMeta}>{shuffled ? `Shuffle on · ${snapshot.queue.length} tracks` : Math.max(0, snapshot.queue.length - snapshot.index - 1)}</Label>}
             </View>
             <Icon name="chevron" size={16} color={colors.secondary} /></MotionPressable>
-          {isBook && bookmarks && <Bookmarks context={bookmarks} />}
           {isBook && chapters.length > 0 && <IconButton name="queue" label="View queue" onPress={onQueue} />}
         </View>
         {isBook && chapters.length ? chapters.slice(previewStart, previewStart + 4).map((c, index) => chapterRow(c, previewStart + index)) :
@@ -262,24 +266,38 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
         {!(isBook && chapters.length) && !shuffled && snapshot.index === snapshot.queue.length - 1 && <Label tone="secondary" style={styles.endOfQueue}>End of queue</Label>}
       </View>
       {chapterError && <Notice error message="That chapter could not be opened. Check that its audio is available." />}
-      <View style={styles.playerFooter}>
-        {onDownload && music && <MotionPressable accessibilityRole="button" accessibilityLabel={`Download ${item.title}`} onPress={() => onDownload(item.id)} style={[styles.queueButton, {borderColor:colors.border}]}><Icon name="download" color={colors.text} size={19} /><Label style={styles.queueLabel}>Download</Label></MotionPressable>}
-      </View>
+      {onDownload && music && <View style={styles.playerFooter}>
+        <MotionPressable accessibilityRole="button" accessibilityLabel={`Download ${item.title}`} onPress={() => onDownload(item.id)} style={[styles.queueButton, {borderColor:colors.border}]}><Icon name="download" color={colors.text} size={19} /><Label style={styles.queueLabel}>Download</Label></MotionPressable>
+      </View>}
       {music && item.albumTitle && (onCredit ? <MotionPressable accessibilityRole="button" accessibilityLabel={`View album ${item.albumTitle}`} style={styles.credit} onPress={() => onCredit(item, 'album')}>
         <Label tone="secondary">{item.albumTitle}</Label><Icon name="chevron" color={colors.secondary} size={16} />
       </MotionPressable> : <Label tone="secondary">{item.albumTitle}</Label>)}
       {music && <SourceFacts facts={source.record?.facts} />}
-      {item.mediaKind === 'podcast' && <PlaybackOptions snapshot={snapshot} commands={commands} chapter={chapter} onMarkComplete={onMarkComplete} />}
+      {!music && <View style={styles.spokenActions}>
+        {activeBook?.collectionNarrator && <Label tone="secondary">Narrated by {activeBook.collectionNarrator}</Label>}
+        {savedPlaces && <SavedPlaces context={savedPlaces} />}
+        {onMarkComplete && <ActionButton secondary label="Mark finished" onPress={() => void onMarkComplete()} />}
+      </View>}
       {item.mediaKind === 'music' && item.artist && item.albumTitle ? <ListeningDetails kind="track" trackId={item.id} title={item.title} artist={item.artist} album={item.albumTitle} duration={item.durationSeconds} /> : null}
-      {!isBook && bookmarks ? <Bookmarks context={bookmarks} /> : null}
       {snapshot.error ? <Notice error message={snapshot.error.message} /> : null}
     </SheetScrollView>
+    <PlaybackOptionsSheet section={optionsSection} onClose={() => setOptionsSection(undefined)} snapshot={snapshot} commands={commands} chapter={timerChapter} />
     {chaptersOpen && <GlassSheet onRequestClose={() => setChaptersOpen(false)} accessibilityLabel={`Dismiss ${sectionName.toLowerCase()}s`}>
       <View style={styles.queueHeader}><Title>{sectionName}s</Title><IconButton name="close" label={`Close ${sectionName.toLowerCase()}s`} onPress={() => setChaptersOpen(false)} /></View>
         {chapterError && <Notice error message="That chapter could not be opened. Check that its audio is available." />}
         <SheetFlatList data={chapters} keyExtractor={c => c.partId + ':' + c.start} renderItem={({item, index}) => chapterRow(item, index)} contentContainerStyle={styles.queueList} />
       </GlassSheet>}
   </View>;
+}
+
+function SkipButton({ seconds, forward = false, onPress }: { seconds: number; forward?: boolean; onPress: () => void }) {
+  const { colors } = useCadenceTheme();
+  return <MotionPressable accessibilityRole="button" accessibilityLabel={`Skip ${forward ? 'forward' : 'backward'} ${seconds} seconds`} style={styles.skipButton} onPress={onPress}>
+    <View accessible={false} style={[styles.skipRing, {borderColor: colors.secondary, borderTopColor: 'transparent'}]}>
+      <View style={[styles.skipArrow, {borderColor: colors.secondary, transform: [{rotate: forward ? '45deg' : '-135deg'}]}]} />
+      <Label style={styles.skipNumber}>{forward ? '+' : '−'}{seconds}</Label>
+    </View>
+  </MotionPressable>;
 }
 
 function LivePlayerPanel(props: Omit<React.ComponentProps<typeof PlayerPanel>, 'snapshot'>) {
@@ -323,8 +341,13 @@ const QueueRow = memo(function QueueRow({ item, playing, index, onSelect, compac
 
 const styles = StyleSheet.create({
   credit: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, minWidth: 48 },
-  chapter: { marginTop: 16, borderLeftWidth: 3, paddingLeft: 12, gap: 3 }, chapterTitle: { fontWeight: '600' }, skipLabel: { fontSize: 16, fontWeight: '700' },
-  skipButton: { borderRadius: 24, minWidth: 62, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  chapterTitle: { fontSize: 18, lineHeight: 25, fontWeight: '700', marginBottom: 4 }, skipLabel: { fontSize: 16, fontWeight: '700' },
+  skipButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  skipRing: { minWidth: 30, minHeight: 30, padding: 2, borderWidth: 1.7, borderRadius: 24, justifyContent: 'center', alignItems: 'center' },
+  skipArrow: { position: 'absolute', top: -2, width: 7, height: 7, borderTopWidth: 1.7, borderRightWidth: 1.7 },
+  skipNumber: { fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  smallControl: { minWidth: 48, minHeight: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 5 },
+  speed: { fontSize: 14, fontWeight: '600' },
   mini: { marginHorizontal: 8, marginVertical: 3, borderRadius: 18, overflow: 'hidden', borderWidth: 1 },
   wideMini: { marginHorizontal: 14, marginBottom: 8 }, wideTimeline: { flex: .7, flexDirection: 'row', alignItems: 'center', gap: 9, marginHorizontal: 12 },
   miniTransport: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }, miniSlider: { flex: 1, minWidth: 55, height: 48 },
@@ -338,18 +361,13 @@ const styles = StyleSheet.create({
   player: { flex: 1, minWidth: 0 },
   playerHeader: { minHeight: 50, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 4 },
   headerSpace: { flex: 1 },
-  hero: { flexDirection: 'row', alignItems: 'flex-start', gap: 16, marginBottom: 12 },
-  musicHero: { flexDirection: 'column', alignItems: 'center', marginBottom: 12 },
-  heroArt: { borderRadius: 16 },
-  largeHero: { flexDirection: 'column', alignItems: 'stretch' },
-  bookIdentity: { flex: 1, minWidth: 0, gap: 6 },
-  stackedBookIdentity: { flex: 0 },
-  bookTitle: { fontSize: 24, lineHeight: 29 },
-  chapterHead: { borderTopWidth: 1, marginTop: 7, paddingTop: 10, gap: 4 },
-  bookRail: { height: 4, borderRadius: 2, marginVertical: 10, overflow: 'hidden' },
+  hero: { alignItems: 'center', marginBottom: 20 },
+  heroArt: { overflow: 'hidden', borderRadius: 14 },
+  deck: { borderRadius: 26, marginHorizontal: -8, paddingHorizontal: 18, paddingTop: 22, paddingBottom: 20, marginBottom: 22 },
+  bookTime: { fontSize: 13, lineHeight: 19, fontVariant: ['tabular-nums'], textAlign: 'center', marginTop: 5 },
   deskControl: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   spokenActions: { gap: 12, marginBottom: 18 },
-  deskSheet: { borderRadius: 16, marginBottom: 12, paddingTop: 5, paddingBottom: 4 },
+  deskSheet: { borderRadius: 20, marginBottom: 12, paddingHorizontal: 14, paddingTop: 5, paddingBottom: 4 },
   sheetHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sheetAction: { flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10 },
   sheetLabels: { flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 2 },
@@ -360,17 +378,20 @@ const styles = StyleSheet.create({
   ordinal: { minWidth: 22, fontFamily: terminalFace, fontSize: 13 },
   deskRowTitle: { flex: 1, minWidth: 0, fontWeight: '600' },
   endOfQueue: { paddingBottom: 12 },
-  playerScroll: { paddingHorizontal: 18, paddingTop: 6, paddingBottom: 24, maxWidth: 620, width: '100%', alignSelf: 'center' },
-  trackIdentity: { flex: 1, minHeight: 48, minWidth: 48, gap: 0 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 }, trackTitle: { fontSize: 30, lineHeight: 35, letterSpacing: -1 },
-  artist: { fontSize: 17, lineHeight: 24 },
-  album: { fontSize: 13, lineHeight: 20 },
+  playerScroll: { paddingHorizontal: 18, paddingTop: 0, paddingBottom: 24, maxWidth: 620, width: '100%', alignSelf: 'center' },
+  trackIdentity: { minHeight: 48, minWidth: 48, gap: 4, flexShrink: 1, alignItems: 'center' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 24 },
+  trackTitle: { fontSize: 32, lineHeight: 38, letterSpacing: -.8, textAlign: 'center' },
+  artist: { fontSize: 17, lineHeight: 24, textAlign: 'center' },
   timeline: { marginTop: 0 },
   slider: { height: 48, width: '100%' },
   times: { flexDirection: 'row', justifyContent: 'space-between', gap: 16 },
-  time: { fontSize: 13, lineHeight: 18, fontFamily: terminalFace, fontVariant: ['tabular-nums'] },
-  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly', flexWrap: 'wrap', paddingVertical: 4, marginTop: 3, marginBottom: 14 },
-  playButton: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  time: { fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 8, paddingVertical: 4, marginTop: 14 },
+  playButton: { width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center' },
+  pauseGlyph: { flexDirection: 'row', gap: 5 },
+  pauseBar: { width: 6, height: 24, borderRadius: 2 },
+  playGlyph: { marginLeft: 4, borderTopWidth: 12, borderBottomWidth: 12, borderLeftWidth: 20, borderTopColor: 'transparent', borderBottomColor: 'transparent' },
   playerFooter: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 8 },
   queueButton: { flex: 1, minHeight: 48, minWidth: 90, borderWidth: 1, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   queueLabel: { fontSize: 14 },

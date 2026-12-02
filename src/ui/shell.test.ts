@@ -40,6 +40,7 @@ function harness(width = 390) {
     useWindowDimensions: () => ({ width, fontScale: 1 }), Platform: { OS: 'android' },
     ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Modal', 'ScrollView', 'StatusBar', 'TextInput', 'View'].map(name => [name, name])) };
   const modules: Record<string, unknown> = {
+    './MidnightBackdrop':{MidnightBackdrop:'MidnightBackdrop'}, './BookCoverRoute':{BookCoverRoute:'BookCoverRoute'}, './CadenceBackdrop':{CadenceBackdrop:'CadenceBackdrop'},
     './MixedLibrary': { MixedLibrary: 'MixedLibrary' }, './CadenceTabBar': { CadenceTabBar: 'CadenceTabBar' }, './palettes': { palettes },
     './GlassSheet': { GlassSheet: 'Modal', SheetScrollView: 'ScrollView' }, './SheetConfirmation': { SheetConfirmation: 'SheetConfirmation' },
     './glass': { glassMaterial: () => ({}) },
@@ -248,7 +249,7 @@ test('cover and unfolded navigation open the same full player and preserve queue
     const app = harness(width);
     const tree = app.render();
     assert.equal(find(tree, 'CadenceTabBar').props.width, undefined);
-    const children = [tree.props.children].flat();
+    const children = nodes(tree);
     assert.ok(children.indexOf(find(tree, 'CadenceTabBar')) > children.indexOf(find(tree, 'MiniPlayer')));
     find(app.render(), 'MiniPlayer').props.onExpand();
     const player = find(app.render(), 'PlayerModal');
@@ -259,4 +260,30 @@ test('cover and unfolded navigation open the same full player and preserve queue
     player.props.onClose();
     assert.equal(find(app.render(), 'PlayerModal').props.visible, false);
   }
+});
+
+test('a Home jacket keeps Home mounted behind an isolated detail and opening it leaves the audio queue alone', async () => {
+  const app = harness();
+  app.props.libraryScope = 'first';
+  let resumeCount = 0;
+  app.props.catalog.onPlayRecent = async () => { resumeCount++; };
+  const source = {item:{id:'book',title:'Morning Star',mediaKind:'audiobook'}, anchor:{current:null}, setHidden() {}};
+  find(app.render(), 'HomePane').props.onOpenBook(source);
+  let tree = app.render();
+  const route = find(tree, 'BookCoverRoute');
+  assert.equal(route.props.source, source);
+  assert.equal(resumeCount, 0);
+  assert.equal(find(tree, 'PlayerModal').props.visible, false);
+  const behind = nodes(tree, false).find(n => n.props.importantForAccessibility === 'no-hide-descendants'
+    && n.props.pointerEvents === 'none' && n.props['aria-hidden']);
+  assert.ok(behind); find(behind, 'HomePane');
+  await route.props.actions.playRecent(source.item);
+  assert.equal(resumeCount, 1);
+  find(app.render(), 'PlayerModal').props.onClose();
+  route.props.onClose();
+  tree = app.render();
+  assert.ok(find(tree, 'HomePane')); assert.equal(find(tree, 'CadenceTabBar').props.value, 'home');
+  find(tree, 'HomePane').props.onOpenBook(source);
+  app.props.libraryScope = 'second';
+  assert.ok(!nodes(app.render()).some(n => n.type === 'BookCoverRoute'));
 });

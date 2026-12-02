@@ -5,6 +5,8 @@ import type { PlaybackSnapshot, QueueItem } from '../contracts/playback';
 import type { Album } from '../session/catalog';
 import type { RecentListen } from '../listening/recent';
 import { ListenArtwork, MediaRow, ResumeSpotlight, mediaLabel, crate } from './ListeningShelf';
+import type { CoverOrigin } from './BookCoverRoute';
+import { glassMaterial } from './glass';
 import { rediscoveryTitle } from './spotify-history-label';
 import { ActionButton, Artwork, CollectionLink, Label, SectionHeading, Title } from './components';
 import { MotionPressable } from './Motion';
@@ -57,15 +59,16 @@ export function MusicStartupSkeleton() {
   </View>;
 }
 
-export function HomePane({ tracks, albums = [], recentListens = [], onPlayRecent, onShowRecent, onSaveTrack, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery }: {
+export function HomePane({ tracks, albums = [], recentListens = [], onOpenBook, onPlayRecent, onShowRecent, onSaveTrack, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery }: {
   onSaveTrack?: (id: string) => void; onShowRecent?: () => void; recentLoading?: boolean; albumsLoading?: boolean;
-  recentListens?: readonly RecentListen[]; onPlayRecent?: (item: RecentListen) => void;
+  onOpenBook?: (source: CoverOrigin) => void; recentListens?: readonly RecentListen[]; onPlayRecent?: (item: RecentListen) => void;
   tracks: readonly QueueItem[]; albums?: readonly Album[]; loading: boolean; snapshot: PlaybackSnapshot;
   onLibrary: (kind: LibraryKind) => void; onPlayTrack: (id: string) => void;
   onOpenAlbum?: (album: Album) => void;
   onOpenPlayer?: () => void; onToggle: () => void; onDownloads?: () => void; onSaved?: () => void; onDiscovery?: () => void; onLikedSongs?: () => void; onRediscovery?: () => void;
 }) {
-  const { colors } = useCadenceTheme();
+  const { colors, appearance, solidSurfaces } = useCadenceTheme();
+  const glass = glassMaterial(colors, appearance, solidSurfaces);
   const { fontScale } = useWindowDimensions();
   const shelfCard = [styles.shelfItem, { minHeight: cardHeight(fontScale) }];
   const [menuKey, setMenuKey] = useState<string>();
@@ -77,11 +80,10 @@ export function HomePane({ tracks, albums = [], recentListens = [], onPlayRecent
   const preview = tracks.slice(0, 8);
   const trackCards = (songs: readonly QueueItem[], play: (id: string) => void) => songs.map(item => <MotionPressable key={item.id} accessibilityRole="button" accessibilityLabel={`Play ${item.title}${item.artist ? `, ${item.artist}` : ''}`} onPress={() => play(item.id)} style={shelfCard}><Artwork size={artSize} title={item.title} uri={item.artworkUri} entityId={item.id} release={item.artist && item.albumTitle ? { artist: item.artist, title: item.albumTitle } : undefined} /><Label numberOfLines={2} style={styles.shelfTitle}>{item.title}</Label>{item.artist ? <Label numberOfLines={1} tone="secondary" style={styles.byline}>{item.artist}</Label> : null}</MotionPressable>);
   return <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-    <Title style={styles.pageTitle}>Home</Title>
+    {!recentListens.length && <Title style={styles.pageTitle}>Home</Title>}
     {recentListens.length > 0 && onPlayRecent ? <View>
-      <SectionHeading title="Recently played" action={recentListens.length > 3 ? 'See all' : undefined} onAction={onShowRecent} />
-      <ResumeSpotlight key={recentListens[0]!.mediaKind + recentListens[0]!.id} item={recentListens[0]!} onPlay={() => onPlayRecent(recentListens[0]!)} />
-      {recentListens.length > 1 && <View style={[styles.recentRows, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <ResumeSpotlight key={recentListens[0]!.mediaKind + recentListens[0]!.id} item={recentListens[0]!} onShowRecent={recentListens.length > 3 ? onShowRecent : undefined} onOpenBook={onOpenBook} onPlay={() => onPlayRecent(recentListens[0]!)} />
+      {recentListens.length > 1 && <View style={[glass.panel, styles.recentRows]}>
         {recentListens.slice(1, 3).map(item => <MediaRow key={item.mediaKind + item.id} title={item.title}
           subtitle={item.artist || mediaLabel[item.mediaKind]} detail={item.artist ? mediaLabel[item.mediaKind] : undefined}
           showPlay onActions={() => setMenuKey(item.mediaKind + item.id)}
@@ -100,7 +102,7 @@ export function HomePane({ tracks, albums = [], recentListens = [], onPlayRecent
           <Image source={tile.cover} style={styles.mixCover} /><Label numberOfLines={2} style={styles.shelfTitle}>{tile.title}</Label>
         </MotionPressable>)}
       </ScrollView></View>}
-    <View style={[styles.libraryLink, { backgroundColor: colors.surface, borderColor: colors.border }]}><CollectionLink icon="library" title="Your library" detail="Albums, artists and songs" onPress={() => onLibrary('music')} /></View>
+    <View style={[glass.panel, styles.libraryLink]}><CollectionLink icon="library" title="Your library" detail="Albums, artists and songs" onPress={() => onLibrary('music')} /></View>
     <View style={styles.section}>
       <SectionHeading title="From your library" action="Browse" onAction={() => onLibrary('music')} />
       {preview.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>
@@ -126,7 +128,7 @@ const styles = StyleSheet.create({
   pageTitle: { fontSize: 35, lineHeight: 43, fontWeight: '800', letterSpacing: -1, marginBottom: 12 },
   recentRows: { marginTop: 10, borderRadius: 14, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth },
   mixShelf: { gap: 9 }, mixTile: { width: 122 }, mixCover: { width: 122, height: 122, borderRadius: 9 },
-  heroShape: { minHeight: 176, borderRadius: 17 },
+  heroShape: { minHeight: 337, borderRadius: 17 },
   section: { marginTop: 22 }, libraryLink: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 12, marginTop: 17, overflow: 'hidden' },
   byline: { fontSize: 13, lineHeight: 19, marginTop: 2 },
   shelf: { gap: shelfGap, paddingBottom: 4 }, shelfItem: { width: artSize }, shelfTitle: { fontSize: 15, lineHeight: 21, fontWeight: '600', marginTop: 10 }, start: { gap: 18 },

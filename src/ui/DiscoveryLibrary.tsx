@@ -22,7 +22,7 @@ const moodLabels: Record<MixMood, string> = { chill: 'Chill', focus: 'Focus', en
 const tabLabels = { weekly: 'This week', mood: 'By mood', imports: 'From Spotify' } as const;
 const likedCollection: DiscoveryView = { kind:'playlist', playlist:{kind:'savedTracks',id:savedTracksId,name:'Liked Songs',trackCount:0} };
 export function DiscoveryLibrary(props: Props) {
-  const { colors } = useCadenceTheme();
+  const { colors, material } = useCadenceTheme();
   const [destination, setView] = useState<DiscoveryView>(() => props.initial === 'liked'
     ? likedCollection : { kind: props.initial==='rediscovery'?'weekly':props.initial });
   const [rediscovery,setRediscovery]=useState(props.initial==='rediscovery' && !!props.historyApi);
@@ -47,7 +47,7 @@ export function DiscoveryLibrary(props: Props) {
   const title = view.kind === 'playlist' ? view.playlist.name : view.kind === 'weekly' ? 'Monday Mix' : view.kind === 'mood' ? 'Mood mixes' :
     view.kind === 'imports' ? 'Spotify imports' : view.kind === 'missing' ? 'Missing music' : 'Beyond your library';
   const heading = (onBack: () => void) => <View style={styles.heading}><IconButton name="back" label="Go back" onPress={onBack} /><View style={styles.copy}><Title style={styles.title}>{title}</Title></View></View>;
-  return <SafeAreaView edges={props.embedded ? [] : undefined} style={[styles.root, { backgroundColor: colors.background }]}>
+  return <SafeAreaView edges={props.embedded ? [] : undefined} style={[styles.root, material.backdrop]}>
     {rediscovery && !missing && props.historyApi ? <RediscoveryMix api={props.historyApi} play={props.play} onBack={back} onReview={props.reviewApi?()=>setReviewingLikes(true):undefined}/> :
       review ? <SelectedReleases releases={[{ groupId: review.releaseGroupId, album: review.title, artist: review.artist, song: '' }]}
       actions={props.actions} onBack={back} /> : <>
@@ -86,7 +86,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
   onRediscovery?: () => void;
   requestsEnabled: boolean; play: Props['play'];
 }) {
-  const { colors } = useCadenceTheme();
+  const { colors, material } = useCadenceTheme();
   const { width, fontScale } = useWindowDimensions();
   const [browser] = useState(() => new DiscoveryBrowser(view, api));
   const state = useSyncExternalStore(browser.subscribe, browser.getSnapshot);
@@ -176,7 +176,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
     void browser.selectPlayableOnly(playable, !!missing);
   }
   const likedHeader = savedLikes && <View style={styles.header}>
-        <View style={[styles.likedHero, {backgroundColor:colors.soft}]}><View style={styles.copy}>
+        <View style={[styles.likedHero, material.panel]}><View style={styles.copy}>
           <Label tone="secondary">From Spotify</Label>
           <Label style={styles.name}>{likeCount !== undefined ? likeCount.toLocaleString() + ' liked songs' : 'Liked Songs'}</Label>
         </View><Icon name="heart" color={colors.highlight} size={64} /></View>
@@ -188,10 +188,9 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
           ] as const).map(({ label, icon, selected, press }) => {
             if (!press) return null;
             return <MotionPressable key={label} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-              onPress={press} style={[styles.likeFilter, width < 560 && { flexBasis: label === 'Playable in Cadence' || width / fontScale < 275 ? '100%' : '45%' }, {borderColor:selected ? colors.highlight : colors.border,
-                backgroundColor:selected ? colors.soft : colors.background}]}>
-              <Icon name={icon} color={selected ? colors.highlight : colors.secondary} size={16} />
-              <Label style={styles.filterText} tone={selected ? 'primary' : 'secondary'}>{label}</Label></MotionPressable>;
+              onPress={press} style={[styles.likeFilter, width < 560 && { flexBasis: label === 'Playable in Cadence' || width / fontScale < 275 ? '100%' : '45%' }, selected ? material.selectedPill : material.pill]}>
+              <Icon name={icon} color={selected ? material.selectedText : colors.secondary} size={16} />
+              <Label style={[styles.filterText, selected && {color: material.selectedText}]} tone={selected ? 'primary' : 'secondary'}>{label}</Label></MotionPressable>;
           })}
         </View>
       </View>;
@@ -209,7 +208,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
     onEndReachedThreshold={0.4} onEndReached={() => { if (!state.playableOnly && !state.error && state.next !== undefined) void browser.load(true); }}
     ListHeaderComponent={<View style={styles.header}>
       {likedHeader}
-      {view.kind === 'mood' ? <View style={[styles.feature, { backgroundColor: colors.soft }]}>
+      {view.kind === 'mood' ? <View style={[styles.feature, material.panel]}>
         <Title style={styles.featureTitle}>{moodLabels[view.mood]} mix</Title>
         {state.rows.length ? <><Label tone="secondary">{state.rows.length === 1 ? '1 song' : state.rows.length + ' songs'} from your library</Label>
           <ActionButton icon="play" label={'Play ' + moodLabels[view.mood] + ' mix'} busy={playing} onPress={() => void start(0)} /></> : null}
@@ -225,7 +224,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
       {view.kind === 'suggestions' && state.week ? <Label tone="secondary">Release suggestions for the week of {weekLabel(state.week)}.</Label> : null}
       {imported ? <><CollectionLink icon="heart" title="Liked Songs" detail={state.likedSongs ? state.likedSongs.trackCount.toLocaleString() + ' saved on Spotify' : 'Songs saved in your Spotify library'}
         onPress={() => open({ kind: 'playlist', playlist: state.likedSongs ?? { kind: 'savedTracks', id: savedTracksId, name: 'Liked Songs', trackCount: 0 } })} />
-        {summary ? <View style={[styles.feature, { backgroundColor: colors.surface }]}>
+        {summary ? <View style={[styles.feature, material.panel]}>
         <SectionHeading title="Your import" /><Label>{summary.matched} matched · {summary.missing} missing · {summary.ambiguous} to review</Label>
         <Label tone="secondary">{summary.playlists.toLocaleString()} playlists · {summary.savedTracks.toLocaleString()} saved tracks · {summary.savedAlbums.toLocaleString()} saved albums · {summary.followedArtists.toLocaleString()} artists followed · {summary.history.toLocaleString()} listening events</Label>
       </View> : null}
@@ -238,7 +237,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
         {state.rows.length > 0 && state.rows.length <= 100 && !state.loading && state.next === undefined && !state.error
           ? <ActionButton icon="play" label="Play all" busy={playing} onPress={() => void start(0)} /> : null}
       </> : view.kind === 'playlist' && view.playlist.description ? <Label tone="secondary">{view.playlist.description}</Label> : null}
-      {view.kind === 'missing' && state.acquisition ? <View style={[styles.feature, { backgroundColor: colors.surface }]}>
+      {view.kind === 'missing' && state.acquisition ? <View style={[styles.feature, material.panel]}>
         <SectionHeading title="Automatic requests" /><Label>{state.acquisition.enabled ? 'Enabled' : 'Off'}{state.acquisition.enabled ? (state.acquisition.allowAlbums ? ' · Full releases allowed' : ' · Tracks only') : ''}</Label>
         {state.acquisition.enabled && state.acquisition.likedOnly ? <Label tone="secondary">Only missing songs from your Spotify Liked Songs are requested automatically.</Label> : null}
         <Label tone="secondary">{state.acquisition.queued} queued · {state.acquisition.submitted} submitted · {state.acquisition.review} need review</Label>

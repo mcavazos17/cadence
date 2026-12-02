@@ -19,7 +19,7 @@ export default function DownloadsRoute() {
 }
 
 export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embedded?: boolean}) {
-  const { colors } = useCadenceTheme();
+  const { colors, material } = useCadenceTheme();
   const playing = usePlayback('browse');
   const [snapshot, setSnapshot] = useState(emptyDownloads);
   const [error, setError] = useState<string>();
@@ -50,7 +50,7 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
   const header = <View style={styles.header}>
     <View style={styles.switchRow}><IconButton name="back" label="Back" onPress={onBack} /><Title>Downloads</Title></View>
     {!snapshot.available ? <Notice message="Downloads are available in the updated Android app." /> : <>
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, material.panel]}>
         <View style={styles.switchRow}><Icon name="download" color={colors.accent} /><Label style={styles.bold}>Offline content</Label></View>
         <Label>{formatBytes(snapshot.usedBytes)} of {formatBytes(snapshot.limitBytes)} used</Label>
         <View style={[styles.meter, {backgroundColor: colors.border}]}><View style={{height: '100%', width: `${Math.min(100, 100 * snapshot.usedBytes / Math.max(1, snapshot.limitBytes))}%`, backgroundColor: colors.accent}} /></View>
@@ -68,7 +68,7 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
         <ActionButton label="Remove all downloads" secondary disabled={busy || snapshot.items.length === 0} onPress={() => setConfirmRemove(true)} />
         </MotionScene>}
       </View>
-      {current && !embedded ? <View style={[styles.card, { backgroundColor: colors.surface }]}><Label tone="secondary">Now playing</Label><Label style={styles.bold}>{current.title}</Label>
+      {current && !embedded ? <View style={[styles.card, material.panel]}><Label tone="secondary">Now playing</Label><Label style={styles.bold}>{current.title}</Label>
         <ActionButton label={playing.status === 'playing' ? 'Pause' : 'Resume'} secondary disabled={busy}
           onPress={() => { void act(() => playing.status === 'playing' ? playback.pause() : playback.play()); }} /></View> : null}
     </>}
@@ -100,7 +100,7 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
       </View>
     </View>;
   }
-  return <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={embedded ? [] : ['top', 'bottom', 'left', 'right']}>
+  return <SafeAreaView style={[styles.screen, material.backdrop]} edges={embedded ? [] : ['top', 'bottom', 'left', 'right']}>
     <FlatList data={snapshot.items} keyExtractor={item => item.id} ListHeaderComponent={header}
       contentContainerStyle={styles.list} renderItem={({ item }) => row(item)}
       ListEmptyComponent={snapshot.available ? <Label tone="secondary">Choose Download from a track in your library. Queued downloads resume when the connection and storage allow.</Label> : undefined} />

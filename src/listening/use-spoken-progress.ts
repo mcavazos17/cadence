@@ -135,15 +135,15 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
       throw new OfflineSpokenError('That saved position is in another part. Download that part to continue offline.');
     }
     const journal = selection.entity ? await getListeningJournal() : undefined;
-    if (!journal || !selection.entity) return { selection };
-    const loaded = await journal.load(selection.entity);
+    const loaded = journal && selection.entity ? await journal.load(selection.entity) : undefined;
     const lastPartId = plan.lastPartId!;
-    const resume = requested?.resume !== false && loaded.local.partId === item.id && !loaded.local.completed;
-    const duration = selection.entity.kind === 'rss' || item.durationKind === 'estimate' ? undefined : item.durationSeconds;
+    const resume = requested?.resume !== false && loaded?.local.partId === item.id && !loaded.local.completed;
+    const duration = selection.entity?.kind === 'rss' || item.durationKind === 'estimate' ? undefined : item.durationSeconds;
     const startSeconds = requested?.resume === false ? requested.startSeconds : resume ? resumePositionMs(loaded.local.positionMs, duration) / 1000 : 0;
     if (!Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > MAX_POSITION_SECONDS || (duration !== undefined && startSeconds > duration)) {
       throw new OfflineSpokenError('The saved position is outside this downloaded part. Open the book in Library to choose a position.');
     }
+    if (!loaded || !journal) return { selection: { ...selection, startSeconds } };
     if (!resume && loaded.local.partId && loaded.local.partId !== item.id) setMessage('Your saved position is in another part. Playing this selected downloaded part from the beginning.');
     return { selection: { ...selection, startSeconds, resume }, journal, point: loaded.local, lastPartId,
       offlinePartId: item.id, retry: retryOffline };

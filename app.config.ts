@@ -22,7 +22,7 @@ const config: ExpoConfig = {
   android: {
     adaptiveIcon: { foregroundImage: './assets/launcher-foreground.png', monochromeImage: './assets/launcher-mono.png', backgroundColor: '#FFAB78' },
     package: applicationId,
-    versionCode: 51,
+    versionCode: 52,
     intentFilters: ['text/plain', 'audio/*', 'video/*'].map(mimeType => ({
       action: 'SEND', category: ['DEFAULT'], data: { mimeType },
     })),
@@ -30,6 +30,7 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-router',
+    ['expo-splash-screen', { image: './assets/launch-mark.png', imageWidth: 46, backgroundColor: '#050408' }],
     ['expo-secure-store', { configureAndroidBackup: true }],
     ['expo-audio', {
       enableBackgroundPlayback: true,

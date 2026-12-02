@@ -12,10 +12,10 @@ export default function DiscoveryRoute() {
 }
 
 function DirectoryScreen() {
-  const { colors } = useCadenceTheme();
+  const { material } = useCadenceTheme();
   const back = () => router.canGoBack() ? router.back() : router.replace('/');
   const [connectMessage, setConnectMessage] = useState('');
-  return <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
+  return <SafeAreaView style={[styles.screen, material.backdrop]}>
     <View style={styles.header}><IconButton name="back" label="Back to connection" onPress={back} /><Title>Podcasts</Title></View>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <Label tone="secondary">Browse shows here. Connect your Cadence Server to follow a show and play its episodes.</Label>

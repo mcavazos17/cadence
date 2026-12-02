@@ -2,12 +2,16 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import { ActivityIndicator, BackHandler, FlatList, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { GlassSheet, SheetFlatList } from './GlassSheet';
 import { SkeletonBlock, SkeletonGroup } from './LoadingSkeleton';
-import { parsePodcastDetail, parseSpoken, spokenPath, SpokenPager, SpokenPartUnavailable, type SpokenEntry, type SpokenScope, type SpokenSelection } from '../session/spoken';
+import { parsePodcastDetail, parseSpoken, spokenPath, SpokenPager, SpokenPartUnavailable, type SpokenEntry, type SpokenScope, type SpokenPage, type SpokenSelection } from '../session/spoken';
 import type { DownloadProvenance } from '../listening/offline-spoken';
 import type { ProgressEntity, ProgressPoint } from '../listening/types';
 import type { RecentListen } from '../listening/recent';
 import { ActionButton, durationLabel, IconButton, Label, Notice, SectionHeading, Title } from './components';
 import { Icon } from './Icons';
+import type { BookSpotlight } from './BookCoverRoute';
+import { ListenArtwork } from './ListeningShelf';
+import { MidnightBackdrop } from './MidnightBackdrop';
+import { glassMaterial } from './glass';
 import { MotionPressable, MotionScene } from './Motion';
 import { useCadenceTheme } from './theme';
 import { FeedSubscription } from './FeedSubscription';
@@ -23,6 +27,8 @@ import { bookProgress, entryEntity, listeningLabel, matchesSpokenFilter, plainDe
 export interface SpokenBrowserActions {
   recentListens?: readonly RecentListen[];
   offline?: boolean;
+  readOfflineBook?: (item: RecentListen) => Promise<SpokenPage | undefined>;
+  playOfflineChapter?: (item: RecentListen, selection: SpokenSelection) => Promise<void>;
   playRecent?: (item: RecentListen) => Promise<void>;
   bookRequests?: { scope: string; api: AudiobookRequestsClient };
   capabilities: readonly string[];
@@ -41,13 +47,17 @@ const isShelfScope = (scope: SpokenScope) => ['books', 'shows', 'feeds'].include
 const booksScope: SpokenScope = {kind:'books'};
 const published = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : undefined;
 
-export function SpokenBrowser({ kind, actions, active = true, onDetailChange, onExitRequests, openEntry, searchSignal = 0, requestsSignal = 0 }: { kind: 'books' | 'podcasts'; actions: SpokenBrowserActions; active?: boolean; openEntry?: { entry: SpokenEntry }; searchSignal?: number; requestsSignal?: number; onExitRequests?: (openedBook: boolean) => void; onDetailChange?: (kind: 'books' | 'podcasts', detail: boolean) => void }) {
-  const { colors } = useCadenceTheme(), { width, fontScale } = useWindowDimensions();
+export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetailChange, onExitRequests, openEntry, searchSignal = 0, requestsSignal = 0 }: { kind: 'books' | 'podcasts'; actions: SpokenBrowserActions; spotlight?: BookSpotlight; active?: boolean; openEntry?: { entry: SpokenEntry }; searchSignal?: number; requestsSignal?: number; onExitRequests?: (openedBook: boolean) => void; onDetailChange?: (kind: 'books' | 'podcasts', detail: boolean) => void }) {
+  const { colors, appearance, solidSurfaces } = useCadenceTheme(), { width, fontScale } = useWindowDimensions();
+  const glass = glassMaterial(colors, appearance, solidSurfaces);
   const imported = actions.capabilities.includes('spoken-collections'), rss = actions.capabilities.includes('podcast-rss');
   const subscriptions = actions.capabilities.includes('feed-subscriptions');
   const offlineBooks = !!actions.offline && kind === 'books';
-  const supported = kind === 'books' ? imported || offlineBooks : imported || rss;
-  const first: SpokenScope = { kind: kind === 'books' ? 'books' : rss ? 'feeds' : 'shows' };
+  const homeBook = spotlight?.item;
+  const localDetail = !!homeBook && (offlineBooks || !imported || homeBook.progressKind !== 'books');
+  const supported = kind === 'books' ? !!homeBook || imported || offlineBooks : imported || rss;
+  const first = useMemo<SpokenScope>(() => homeBook ? {kind:'book', id:homeBook.id}
+    : {kind:kind === 'books' ? 'books' : rss ? 'feeds' : 'shows'}, [homeBook?.id, kind, rss]);
   const actionsRef = useRef(actions); actionsRef.current = actions;
   const [pager] = useState(() => new SpokenPager(path => actionsRef.current.request(path), first));
   const [podcastData] = useState(() => new PodcastLandingData(path => actionsRef.current.request(path)));
@@ -58,13 +68,28 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   }, [page]);
   const cachedBooks = page.scope.kind === 'books' && !page.items.length && (page.loading || page.error) ? bookShelf.current?.items : undefined;
   const offlineItems = useMemo(() => offlineBooks ? rankResumeBooks([], actions.recentListens ?? [], true) : [], [offlineBooks, actions.recentListens]);
-  const state = offlineBooks ? { ...page, scope: booksScope, items: offlineItems, next: undefined, loading: false, error: undefined }
+  const [cached, setCached] = useState<{ id:string; page?: SpokenPage; error?:string }>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!homeBook || !localDetail) return;
+    let live = true;
+    const missing = 'Chapter details are unavailable offline. Open this book while connected to save them.';
+    const lookup = homeBook.progressKind === 'books' ? actionsRef.current.readOfflineBook?.(homeBook) : undefined;
+    void Promise.resolve(lookup).then(page => {
+      if (live) setCached({ id:homeBook.id, page, error:page ? undefined : missing });
+    }, () => { if (live) setCached({id:homeBook.id,error:missing}); });
+    return () => { live = false; };
+  }, [homeBook, localDetail, attempt]);
+  const local = cached?.id === homeBook?.id ? cached : undefined;
+  const state = homeBook && localDetail ? { ...page, ...local?.page, scope:first, items:local?.page?.items ?? [], loading:!local, error:local?.error }
+    : offlineBooks ? { ...page, scope: booksScope, items: offlineItems, next: undefined, loading: false, error: undefined }
     : cachedBooks ? { ...page, items: cachedBooks } : page;
   const [reader] = useState(() => new SpokenProgressReader(entity => actionsRef.current.readProgress!(entity)));
   const checkedBook = useRef('');
   const progress = useSyncExternalStore(reader.subscribe, reader.getSnapshot);
   const canReadProgress = !!actions.readProgress && (offlineBooks || actions.capabilities.includes('listening-progress'));
-  const [trail, setTrail] = useState<Trail[]>([{ scope: first, title: kind === 'books' ? 'Audiobooks' : 'Podcasts' }]);
+  const firstTitle = homeBook?.title ?? (kind === 'books' ? 'Audiobooks' : 'Podcasts');
+  const [trail, setTrail] = useState<Trail[]>([{ scope: first, title: firstTitle }]);
   const [episode, setEpisode] = useState<SpokenEntry>(), [chapterPart, setChapterPart] = useState<SpokenEntry>();
   const [help, setHelp] = useState(false), [filter, setFilter] = useState<SpokenFilter>('all'), [addingFeed, setAddingFeed] = useState(false);
   const [requestingBook, setRequestingBook] = useState<false | 'find' | 'requests'>(false);
@@ -72,6 +97,7 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   const directoryOpen = directory === 'open';
   const handled = useRef({ search: 0, requests: 0 });
   const shelfEntries = useRef<readonly SpokenEntry[]>([]);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [detailTab, setDetailTab] = useState<'chapters' | 'about' | 'files'>('chapters');
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [downloaded, setDownloaded] = useState(false);
   const [paneWidth, setPaneWidth] = useState(width), [coverTrack, setCoverTrack] = useState<{ asset: string; track: string }>();
@@ -90,7 +116,9 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   const detailEntry = episode || currentTrail.entry;
   const atBook = state.scope.kind === 'book';
   const bookEntity: ProgressEntity | undefined = state.scope.kind === 'book' ? { kind: 'books', id: state.scope.id } : undefined;
-  const bookPoint = bookEntity ? progress.points[progressKey(bookEntity)] : undefined;
+  const knownPoint = bookEntity ? progress.points[progressKey(bookEntity)] : undefined;
+  const bookPoint = knownPoint?.partId || knownPoint?.completed || !homeBook?.partId ? knownPoint
+    : { partId:homeBook.partId, positionMs:Math.round(homeBook.positionSeconds * 1000), completed:false, revision:0, epoch:0 };
   const bookState = bookProgress(state.items, bookPoint);
   const episodeEntity = episode ? entryEntity(episode, state.scope) : undefined;
   const episodePoint = episodeEntity ? progress.points[progressKey(episodeEntity)] : undefined;
@@ -122,22 +150,22 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   const coverAsset = episode?.kind === 'part' ? episode.id : state.scope.kind === 'book' || state.scope.kind === 'show' ? state.items[0]?.id : undefined;
   useEffect(() => {
     let current = true;
-    if (coverAsset && actions.resolveCoverTrack) void actions.resolveCoverTrack(coverAsset).then(track => {
+    if (!atBook && coverAsset && actions.resolveCoverTrack) void actions.resolveCoverTrack(coverAsset).then(track => {
       if (current) setCoverTrack({ asset: coverAsset, track });
     }).catch(() => { /* A missing cover does not block the collection. */ });
     return () => { current = false; };
-  }, [coverAsset, actions.resolveCoverTrack]);
+  }, [atBook, coverAsset, actions.resolveCoverTrack]);
 
   useEffect(() => {
     if (!active) return;
-    const key = `${supported}:${rss}:${imported}:${offlineBooks}:${first.kind}:${kind}`;
+    const key = `${supported}:${rss}:${imported}:${offlineBooks}:${localDetail}:${scopeKey(first)}:${kind}`;
     if (initialized.current === key) return;
     initialized.current = key;
     ++lifecycle.current;
-    setTrail([{ scope: first, title: kind === 'books' ? 'Audiobooks' : 'Podcasts' }]);
+    setTrail([{ scope: first, title: firstTitle }]);
     if (kind === 'podcasts') { podcastData.configure(rss, imported); pager.clear(); }
-    else if (supported && !offlineBooks) void pager.select(first); else pager.clear();
-  }, [active, pager, podcastData, supported, rss, imported, offlineBooks, first.kind, kind]);
+    else if (supported && !offlineBooks && !localDetail) void pager.select(first); else pager.clear();
+  }, [active, pager, podcastData, supported, rss, imported, offlineBooks, localDetail, first, kind, firstTitle]);
   useEffect(() => {
     if (!active) return;
     const find = searchSignal !== handled.current.search, requests = requestsSignal !== handled.current.requests;
@@ -160,7 +188,7 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
     pager.clear(); reader.clear(); podcastData.clear();
   }, [pager, reader, podcastData]);
   useEffect(() => {
-    setFilter('all'); setDetailTab('chapters'); setDownloaded(false); setAddingFeed(false);
+    setShowEarlier(false); setFilter('all'); setDetailTab('chapters'); setDownloaded(false); setAddingFeed(false);
   }, [state.scope.kind, 'id' in state.scope ? state.scope.id : '']);
   useEffect(() => {
     if (active) reader.clear(kind === 'books');
@@ -176,7 +204,7 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
     if (episodeEntity) entities.push(episodeEntity);
     reader.ensure(entities);
   }, [active, reader, state.items, canReadProgress, supported, state.scope, episode, filter, actions.recentListens]);
-  const refresh = () => { reader.clear(kind === 'books'); setError(undefined); setDownloaded(false); if (offlineBooks) void actions.checkServer?.(); else if (supported) void pager.refresh(); };
+  const refresh = () => { reader.clear(kind === 'books'); setError(undefined); setDownloaded(false); if (localDetail) { setCached(undefined); setAttempt(n => n + 1); void actions.checkServer?.(); } else if (offlineBooks) void actions.checkServer?.(); else if (supported) void pager.refresh(); };
   const browse = (scope: SpokenScope, label: string, entry?: SpokenEntry, reset = false, sibling = false) => {
     if (shelf && !reset && !sibling) shelfEntries.current = kind === 'books' ? state.items : scope.kind === 'show' ? podcastData.getSnapshot().shows.items : podcastData.getSnapshot().feeds.items;
     setEpisode(undefined); setError(undefined); setDownloaded(false);
@@ -193,6 +221,7 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
     if (kind === 'podcasts' && trail.length === 1 && directoryOpen) {
       setDirectory('closed'); return;
     }
+    if (spotlight) { spotlight.onBack(); return; }
     if (trail.length < 2) return;
     const previous = trail.slice(0, -1), target = previous[previous.length - 1]!;
     setTrail(previous); restoreOffset.current = offsets.current.get(scopeKey(target.scope)) || 0;
@@ -216,8 +245,13 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   const play = (entry: SpokenEntry, startSeconds = 0, resume = false) => act(async () => {
     const partIndex = state.items.findIndex(part => part.id === entry.id);
     const entity = bookEntity || { kind: entry.kind === 'episode' ? 'rss' as const : 'episodes' as const, id: entry.id };
-    await actions.play({ entry, parts: atBook && partIndex >= 0 ? state.items.slice(partIndex, partIndex + 100) : undefined,
-      allParts: atBook ? state.items : undefined, entity, resume, collectionTitle: title, collectionAuthor: state.author || currentTrail.entry?.author || entry.author, collectionNarrator: state.narrator, completeBook: atBook, mediaKind: kind === 'books' ? 'audiobook' : 'podcast', startSeconds });
+    const selection: SpokenSelection = { entry, parts: atBook && partIndex >= 0 ? state.items.slice(partIndex, partIndex + 100) : undefined,
+      allParts: atBook ? state.items : undefined, entity, resume, collectionTitle: title, collectionAuthor: state.author || currentTrail.entry?.author || entry.author, collectionNarrator: state.narrator, completeBook: atBook, mediaKind: kind === 'books' ? 'audiobook' : 'podcast', startSeconds };
+    if (homeBook && localDetail) {
+      if (resume && actions.playRecent) await actions.playRecent(homeBook);
+      else if (entry.id === homeBook.partId && homeBook.downloadId && actions.playOfflineChapter) await actions.playOfflineChapter(homeBook, selection);
+      else throw new Error('Part is not downloaded');
+    } else await actions.play(selection);
     setChapterPart(undefined);
   }, 'This audio could not be played. Check your connection or open Downloads to listen offline.');
   const continueEntry = (entry: SpokenEntry) => entry.kind === 'book' ? act(async () => {
@@ -259,8 +293,9 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   }).current;
   const filterable = canReadProgress && !episode && (state.scope.kind === 'books' || state.scope.kind === 'show' || state.scope.kind === 'episodes');
   const filtered = state.items.filter(entry => !filterable || matchesSpokenFilter(progressFor(entry), filter));
-  const rows: Row[] = episode || detailTab === 'about' && !shelf ? [] : filtered.flatMap(entry => atBook && detailTab === 'chapters' && entry.chapters?.length
-    ? entry.chapters.map((chapter, index) => ({ entry, chapter, key: `${entry.id}:${index}`, ordinal: index + 1 })) : [{ entry, key: entry.id }]);
+  let chapterOrdinal = 0;
+  const allRows: Row[] = episode || detailTab === 'about' && !shelf ? [] : filtered.flatMap(entry => atBook && detailTab === 'chapters' && entry.chapters?.length
+    ? entry.chapters.map((chapter, index) => ({ entry, chapter, key: `${entry.id}:${index}`, ordinal: ++chapterOrdinal })) : [{ entry, key: entry.id, ordinal: atBook && detailTab === 'chapters' ? ++chapterOrdinal : undefined }]);
   const continued = filter === 'all' && !episode && !atBook ? resumeCandidates.filter(entry => matchesSpokenFilter(progressFor(entry), 'started')).slice(0, 2) : [];
   const statusWindow = filter === 'all' ? resumeCandidates.slice(0, 8) : resumeCandidates;
   const firstUnresolved = isBookShelf && canReadProgress ? statusWindow.findIndex(entry => !reader.hasResult({kind:'books', id:entry.id})) : -1;
@@ -275,15 +310,25 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
   // Matching the real card's text metrics also keeps the skeleton aligned at larger font sizes.
   const continueCopyHeight = fontScale * (2 * 23 + 2 * 20 + 22) + 2 * 4 + 9 + 10;
   const bookCardHeight = Math.ceil(Math.max(78 * 1.3, continueCopyHeight) + 28 + 2 * StyleSheet.hairlineWidth);
-  const hideEmpty = pendingShelf || !!episode || !shelf && detailTab === 'about'
+  const hideEmpty = localDetail && !!local?.error || pendingShelf || !!episode || !shelf && detailTab === 'about'
     || isBookShelf && filter !== 'all' && progress.failed && !pendingFilter;
   const loadingEmpty = state.loading && !cachedBooks || !isBookShelf && progress.pending > 0 && filter !== 'all';
   const totalDuration = state.items.length && state.items.every(entry => entry.durationSeconds !== undefined) ? state.items.reduce((sum, entry) => sum + entry.durationSeconds!, 0) : undefined;
   const chapterCount = state.items.reduce((sum, entry) => sum + (entry.chapters?.length || 1), 0);
   const sectionLabel = shelf ? kind === 'books' ? offlineBooks ? 'Recently played books' : 'All audiobooks' : state.scope.kind === 'feeds' ? 'Your subscriptions' : 'Imported shows' : atBook ? detailTab === 'files' ? 'Audio files' : 'Chapters' : 'Episodes';
   const detailHeading = episode?.title || title;
+  const currentIndex = bookPoint?.partId && !bookPoint.completed ? allRows.findLastIndex(row =>
+    row.entry.id === bookPoint.partId && (row.chapter?.startSeconds ?? 0) * 1000 <= bookPoint.positionMs) : -1;
+  const lastStartedChapter = allRows[currentIndex];
+  const earlierHidden = atBook && detailTab === 'chapters' && currentIndex > 0 && !showEarlier;
+  const rows = earlierHidden ? allRows.slice(currentIndex) : allRows;
+  const bookSize = Math.min(244, Math.round(paneWidth * .54));
+  const offlineResume = !!homeBook && localDetail && !!actions.playRecent && !!homeBook.downloadId;
+  const bookCredit = episode?.author || state.author || detailEntry?.author || homeBook?.artist;
+  const problem = error || state.error;
+  const notice = problem ? <Notice error message={problem} action={state.error ? refresh : actions.openDownloads} actionLabel={state.error ? 'Try again' : 'Open Downloads'} /> : null;
   const header = <View style={styles.listHeader}>
-    {error || state.error ? <Notice error message={error || state.error || ''} action={state.error ? refresh : actions.openDownloads} actionLabel={state.error ? 'Try again' : 'Open Downloads'} /> : null}
+    {!atBook && notice}
     {downloaded ? <Notice message="Added to Downloads. Check its progress before going offline." action={actions.openDownloads} actionLabel="Open Downloads" /> : null}
     {shelf ? <>
       <View style={styles.shelfToolbar}>{pendingResume ? <SkeletonBlock style={{width:150, height:23}} /> : <Title style={styles.sectionHeading}>{continued.length ? 'Continue listening' : kind === 'books' ? 'Your audiobooks' : state.scope.kind === 'feeds' ? 'Your subscriptions' : 'Imported shows'}</Title>}<IconButton name="plus" label={kind === 'podcasts' && state.scope.kind === 'feeds' && subscriptions ? 'Add podcast feed' : kind === 'books' ? 'How to add audiobooks' : 'How to add podcast files'} onPress={() => kind === 'podcasts' && state.scope.kind === 'feeds' && subscriptions ? setAddingFeed(true) : setHelp(true)} /><IconButton name="refresh" label="Refresh collection" onPress={refresh} disabled={state.loading || state.loadingMore || busy} /></View>
@@ -300,23 +345,32 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
         </MotionPressable>)}</ScrollView> : null}
       {kind === 'books' && actions.bookRequests ? <ActionButton label="Find and request audiobooks" icon="search" onPress={() => setRequestingBook('find')} /> : null}
     </> : <>
-      <View style={[styles.detailHero, (paneWidth < 335 || fontScale > 1.35) && styles.stacked]}><SpokenArtwork title={detailHeading} bookId={bookEntity?.id} book={atBook} size={atBook ? 112 : 104} entityId={coverTrack?.asset === coverAsset ? coverTrack?.track : undefined} artworkRef={publisherEntry?.artworkRef || detailEntry?.artworkRef} /><View style={styles.copy}>
-        <Title style={styles.detailTitle}>{detailHeading}</Title>
-        {episode?.author || state.author || detailEntry?.author ? <Label tone="secondary" style={styles.byline}>{episode?.author || state.author || detailEntry?.author}</Label> : null}
+      <View style={[styles.detailHero, (atBook || paneWidth < 335 || fontScale > 1.35) && styles.stacked]}>
+        {atBook && !spotlight && <View pointerEvents="none" style={StyleSheet.absoluteFill}><MidnightBackdrop /></View>}
+        {homeBook && spotlight ? <View ref={spotlight.anchor} collapsable={false} style={{opacity:spotlight.hideJacket ? 0 : 1}}>
+          <ListenArtwork item={spotlight.uri ? {...homeBook,artworkUri:spotlight.uri} : homeBook} size={bookSize} portrait /></View> :
+          <SpokenArtwork title={detailHeading} bookId={bookEntity?.id} book={atBook} size={atBook ? bookSize : 104} entityId={coverTrack?.asset === coverAsset ? coverTrack?.track : undefined} artworkRef={publisherEntry?.artworkRef || detailEntry?.artworkRef} />}
+        <View style={atBook ? styles.bookCopy : styles.copy}>
+        <Title style={atBook ? styles.bookTitle : styles.detailTitle}>{detailHeading}</Title>
+        {bookCredit ? <Label tone="secondary" style={styles.byline}>{bookCredit}</Label> : null}
         {state.series && !episode ? <Label tone="secondary" style={styles.byline}>{state.series}</Label> : null}{state.narrator && !episode ? <Label tone="secondary" style={styles.byline}>Narrated by {state.narrator}</Label> : null}
-        <Label tone="secondary" style={styles.metadata}>{episode ? [published(episode.publishedUtc), episode.durationSeconds ? `${episode.kind === 'episode' ? 'About ' : ''}${spokenTime(episode.durationSeconds)}` : undefined].filter(Boolean).join(' · ') : atBook ? [spokenTime(totalDuration), `${chapterCount} ${chapterCount === 1 ? 'chapter' : 'chapters'}`].filter(Boolean).join(' · ') : `${state.items.length}${state.next ? '+' : ''} ${state.items.length === 1 && !state.next ? 'episode' : 'episodes'}`}</Label>
+        <Label tone="secondary" style={styles.metadata}>{episode ? [published(episode.publishedUtc), episode.durationSeconds ? `${episode.kind === 'episode' ? 'About ' : ''}${spokenTime(episode.durationSeconds)}` : undefined].filter(Boolean).join(' · ') : atBook ? [spokenTime(totalDuration), lastStartedChapter?.ordinal ? `Chapter ${lastStartedChapter.ordinal} of ${chapterCount}` : chapterCount ? `${chapterCount} ${chapterCount === 1 ? 'chapter' : 'chapters'}` : homeBook?.chapterLabel].filter(Boolean).join(' · ') : `${state.items.length}${state.next ? '+' : ''} ${state.items.length === 1 && !state.next ? 'episode' : 'episodes'}`}</Label>
       </View></View>
-      {atBook && bookState.label ? <View style={styles.bookProgress}><Label tone={bookPoint?.completed ? 'accent' : 'secondary'}>{bookState.label}</Label>{bookState.fraction !== undefined ? <View accessible accessibilityRole="progressbar" accessibilityLabel="Book progress" accessibilityValue={{ min: 0, max: 100, now: Math.round(bookState.fraction * 100) }} style={[styles.progressTrack, { backgroundColor: colors.raised }]}><View style={[styles.progressFill, { backgroundColor: colors.accent, width: `${bookState.fraction * 100}%` }]} /></View> : null}</View> : null}
+      {atBook && notice}
+      {atBook && !state.loading && bookState.label ? <View style={styles.bookProgress}><Label tone={bookPoint?.completed ? 'accent' : 'secondary'}>{bookState.label}</Label>{bookState.fraction !== undefined ? <View accessible accessibilityRole="progressbar" accessibilityLabel="Book progress" accessibilityValue={{ min: 0, max: 100, now: Math.round(bookState.fraction * 100) }} style={[styles.progressTrack, { backgroundColor: colors.raised }]}><View style={[styles.progressFill, { backgroundColor: colors.accent, width: `${bookState.fraction * 100}%` }]} /></View> : null}</View> : null}
       {episodePoint ? <Label tone={episodePoint.completed ? 'accent' : 'secondary'}>{listeningLabel(episodePoint)}</Label> : null}
-      {(atBook && state.items[0]) || episode ? <View style={styles.detailActions}><ActionButton icon="play" label={atBook ? bookPoint?.completed ? 'Listen again' : bookPoint?.partId ? 'Continue book' : canReadProgress && bookPoint ? 'Start book' : 'Play or resume book' : episodePoint?.completed ? 'Listen again' : episodePoint?.partId ? 'Continue episode' : 'Play episode'} busy={busy} onPress={() => void play(episode || state.items[0]!, 0, true)} />
-        {actions.download && (episode || atBook && state.items.length === 1) ? <ActionButton secondary icon="download" label={episode ? 'Download episode' : 'Download audio'} busy={busy} onPress={() => void download(episode || state.items[0]!)} /> : null}</View> : null}
+      {(atBook && state.items[0]) || episode || offlineResume ? <View style={[styles.detailActions, atBook && styles.bookActions]}><ActionButton icon="play" label={atBook ? homeBook && !bookPoint?.completed ? 'Resume' : bookPoint?.completed ? 'Listen again' : bookPoint?.partId ? 'Continue book' : canReadProgress && bookPoint ? 'Start book' : 'Play or resume book' : episodePoint?.completed ? 'Listen again' : episodePoint?.partId ? 'Continue episode' : 'Play episode'} busy={busy} disabled={localDetail && !offlineResume} style={atBook && styles.bookResume} onPress={() => { if (offlineResume && homeBook) void act(() => actions.playRecent!(homeBook), 'This download could not be resumed.'); else void play(episode || state.items[0]!, 0, true); }} />
+        {actions.download && !localDetail && episode ? <ActionButton secondary icon="download" label="Download episode" busy={busy} onPress={() => void download(episode)} /> : null}
+        {actions.download && !localDetail && atBook && state.items.length === 1 ? <IconButton name="download" label="Download audio" style={glass.pill} disabled={busy} onPress={() => void download(state.items[0]!)} /> : null}</View> : null}
       {description && (episode || detailTab === 'about') ? <View style={styles.about}><SectionHeading title={episode ? 'About this episode' : atBook ? 'About this book' : 'About this show'} /><Label tone="secondary">{description}</Label></View> : null}
       {!episode ? <View style={[styles.tabs, { borderBottomColor: colors.border }]}>{([{ id: 'chapters', label: atBook ? 'Chapters' : 'Episodes' }, ...(atBook && state.items.length > 1 ? [{ id: 'files', label: 'Audio files' }] : []), { id: 'about', label: 'About' }] as const).map(tab => <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected: detailTab === tab.id }} onPress={() => setDetailTab(tab.id as 'chapters' | 'about' | 'files')} style={[styles.tab, { borderBottomColor: detailTab === tab.id ? colors.accent : 'transparent' }]}><Label tone={detailTab === tab.id ? 'accent' : 'secondary'} style={styles.tabText}>{tab.label}</Label></Pressable>)}</View> : null}
       {detailTab === 'about' && atBook && state.metadataSource ? <Label tone="secondary">{state.metadataSource}</Label> : null}
       {detailTab === 'about' && !episode && atBook ? <ListeningDetails kind="book" title={title} author={state.author || detailEntry?.author || ''} hasDescription={!!description} /> : null}
       {detailTab === 'about' && !episode && !atBook && !description ? <Label tone="secondary">No description is available for this show.</Label> : null}
     </>}
-    {!episode && (shelf ? pendingResume || continued.length > 0 : detailTab !== 'about') && state.items.length ? <View style={styles.sectionTitle}><Title style={styles.sectionHeading}>{sectionLabel}</Title><Label tone="secondary">{state.items.length}{state.next ? '+' : ''} {shelf ? kind === 'books' ? state.items.length === 1 ? 'book' : 'books' : state.items.length === 1 ? 'show' : 'shows' : atBook ? state.items.length === 1 ? 'file' : 'files' : state.items.length === 1 ? 'episode' : 'episodes'}</Label></View> : null}
+    {!episode && (shelf ? pendingResume || continued.length > 0 : detailTab !== 'about') && state.items.length && !atBook ? <View style={styles.sectionTitle}><Title style={styles.sectionHeading}>{sectionLabel}</Title><Label tone="secondary">{state.items.length}{state.next ? '+' : ''} {shelf ? kind === 'books' ? state.items.length === 1 ? 'book' : 'books' : state.items.length === 1 ? 'show' : 'shows' : atBook ? state.items.length === 1 ? 'file' : 'files' : state.items.length === 1 ? 'episode' : 'episodes'}</Label></View> : null}
+    {earlierHidden && <Pressable accessibilityRole="button" onPress={() => setShowEarlier(true)}
+      accessibilityLabel="Show previous chapters" style={styles.previousChapters}><Label tone="secondary">Show previous chapters</Label></Pressable>}
     {filterable && state.items.length && detailTab !== 'about' ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>{([{ id: 'all', label: 'All' }, { id: 'started', label: 'In progress' }, { id: 'finished', label: 'Finished' }] as const).map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: filter === item.id }} onPress={() => setFilter(item.id)} style={[styles.filter, { backgroundColor: filter === item.id ? colors.accent : colors.surface }]}><Label style={{ color: filter === item.id ? colors.onAccent : colors.text }}>{item.label}</Label></Pressable>)}</ScrollView> : null}
     {progress.failed && filterable ? <Notice message="Some saved places could not be loaded. Your audio is still available; try refreshing when connected." /> : null}
   </View>;
@@ -334,7 +388,7 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
     onImport={() => setHelp(true)} onDownloads={actions.openDownloads} onCheckServer={actions.checkServer} />;
   if (!supported) return <ScrollView contentContainerStyle={styles.unavailable}><SpokenArtwork title={kind === 'books' ? 'Audiobooks' : 'Podcasts'} book={kind === 'books'} size={112} /><Title>{kind === 'books' ? 'A home for your audiobooks.' : 'Make room for your podcasts.'}</Title><Label tone="secondary">Your connected server does not support {kind === 'books' ? 'audiobooks' : 'podcasts'} yet. Update Cadence Server to add {kind === 'books' ? 'books, chapters and saved places' : 'RSS subscriptions and your own episode files'}.</Label><ActionButton secondary label={kind === 'books' ? 'How to add audiobooks' : 'How to add podcast files'} onPress={() => setHelp(true)} />{actions.checkServer ? <ActionButton label="Check server again" icon="refresh" busy={busy} onPress={() => void act(async () => { await actions.checkServer!(); }, 'Your server could not be checked. Try again when connected.')} /> : null}{error ? <Notice error message={error} /> : null}{actions.openDownloads ? <ActionButton secondary icon="download" label="Open Downloads" onPress={actions.openDownloads} /> : null}</ScrollView>;
   return <View style={styles.root} onLayout={event => setPaneWidth(event.nativeEvent.layout.width)}>
-    {!shelf ? <View style={styles.heading}>{trail.length > 1 || episode ? <IconButton name="back" label={episode ? 'Back to episodes' : 'Back to your library'} onPress={back} disabled={busy} /> : null}<Title style={styles.pageTitle}>{shelf ? kind === 'books' ? 'Audiobooks' : 'Podcasts' : episode ? 'Episode' : atBook ? 'Audiobook' : 'Podcast'}</Title><IconButton name="refresh" label="Refresh collection" onPress={refresh} disabled={state.loading || state.loadingMore || busy} /></View> : null}
+    {!shelf ? <View style={styles.heading}>{spotlight ? <IconButton name="back" label="Back to Home" onPress={back} /> : trail.length > 1 || episode ? <IconButton name="back" label={episode ? 'Back to episodes' : 'Back to your library'} onPress={back} disabled={busy} /> : null}<View style={{flex:1}}>{!spotlight && <Title style={styles.pageTitle}>{episode ? 'Episode' : atBook ? 'Audiobook' : 'Podcast'}</Title>}</View><IconButton name="refresh" label="Refresh collection" onPress={refresh} disabled={state.loading || state.loadingMore || busy} /></View> : null}
     {kind === 'podcasts' && imported && rss && shelf ? <View style={[styles.sources, { backgroundColor: colors.surface }]}>{([{ kind: 'feeds', label: 'Subscriptions' }, { kind: 'shows', label: 'Imported files' }] as const).map(source => <Pressable key={source.kind} accessibilityRole="tab" accessibilityState={{ selected: source.kind === state.scope.kind }} onPress={() => browse({ kind: source.kind }, 'Podcasts', undefined, true)} style={[styles.source, { backgroundColor: source.kind === state.scope.kind ? colors.raised : 'transparent' }]}><Label tone={source.kind === state.scope.kind ? 'accent' : 'secondary'} style={styles.tabText}>{source.label}</Label></Pressable>)}</View> : null}
     <View style={styles.panes}>
       {hasMaster ? <FlatList<SpokenEntry> accessibilityLabel={kind === 'books' ? 'Audiobook library' : 'Podcast library'}
@@ -360,8 +414,8 @@ export function SpokenBrowser({ kind, actions, active = true, onDetailChange, on
       ListHeaderComponent={pendingShelf ? <BookShelfLoading columns={columns} cardWidth={cardWidth} continueWidth={continueWidth} continueHeight={bookCardHeight} progress={canReadProgress} requests={!!actions.bookRequests} /> : header}
       renderItem={({ item: row }) => shelf ? <Pressable accessibilityRole="button" accessibilityLabel={`Open ${row.entry.title}${row.entry.author ? ` by ${row.entry.author}` : ''}${listeningLabel(progressFor(row.entry)) ? `, ${listeningLabel(progressFor(row.entry))}` : ''}`} disabled={busy} onPress={() => open(row.entry)} style={({ pressed }) => [styles.shelfItem, columns === 1 ? styles.shelfRow : { width: cardWidth }, { opacity: pressed ? .75 : 1 }]}>
         <SpokenArtwork title={row.entry.title} bookId={row.entry.kind === 'book' ? row.entry.id : undefined} book={kind === 'books'} artworkRef={row.entry.artworkRef} size={columns === 1 ? 76 : cardWidth} /><View style={styles.shelfCopy}><Label style={styles.itemTitle} numberOfLines={3}>{row.entry.title}</Label>{row.entry.author ? <Label tone="secondary" numberOfLines={2}>{row.entry.author}</Label> : null}<Label tone={progressFor(row.entry)?.completed ? 'accent' : 'secondary'} style={styles.small}>{listeningLabel(progressFor(row.entry)) || (row.entry.kind === 'feed' ? 'RSS podcast' : kind === 'books' ? 'Audiobook' : 'Imported show')}</Label></View>
-      </Pressable> : <View style={[styles.row, { borderBottomColor: colors.border }]}><View style={styles.rowMain}><Pressable accessibilityRole="button" accessibilityLabel={`${atBook ? 'Play' : 'Open'} ${row.chapter?.title || row.entry.title}`} disabled={busy} onPress={() => row.chapter ? void play(row.entry, row.chapter.startSeconds) : open(row.entry)} style={styles.mainRow}>
-        {atBook ? <View style={[styles.chapterNumber, { backgroundColor: colors.surface }]}>{row.ordinal ? <Label tone="secondary">{row.ordinal}</Label> : <Icon name="play" color={colors.accent} size={20} />}</View> : <SpokenArtwork title={row.entry.title} size={56} artworkRef={row.entry.artworkRef} />}
+      </Pressable> : <View style={[styles.row, atBook && glass.panel, atBook && styles.bookRow, { borderBottomColor: colors.border }]}><View style={styles.rowMain}><Pressable accessibilityRole="button" accessibilityLabel={`${atBook ? 'Play' : 'Open'} ${row.chapter?.title || row.entry.title}`} disabled={busy || !!homeBook && localDetail && (row.entry.id !== homeBook.partId || !homeBook.downloadId || !actions.playOfflineChapter)} accessibilityState={{selected:atBook && row === lastStartedChapter}} onPress={() => row.chapter ? void play(row.entry, row.chapter.startSeconds) : atBook ? void play(row.entry) : open(row.entry)} style={styles.mainRow}>
+        {atBook ? <View style={[styles.chapterNumber, { backgroundColor: colors.surface }]}>{row === lastStartedChapter ? <Icon name="play" color={colors.accent} size={18} /> : row.ordinal ? <Label tone="secondary">{row.ordinal}</Label> : <Icon name="play" color={colors.accent} size={20} />}</View> : <SpokenArtwork title={row.entry.title} size={56} artworkRef={row.entry.artworkRef} />}
         <View style={styles.copy}><Label style={styles.itemTitle}>{row.chapter?.title || row.entry.title}</Label><Label tone="secondary" style={styles.small}>{row.chapter ? `Starts at ${durationLabel(row.chapter.startSeconds)}${state.items.length > 1 ? ` · ${row.entry.title}` : ''}` : [published(row.entry.publishedUtc), row.entry.durationSeconds ? `${row.entry.kind === 'episode' ? 'About ' : ''}${spokenTime(row.entry.durationSeconds)}` : undefined, listeningLabel(progressFor(row.entry))].filter(Boolean).join(' · ') || 'Audio available'}</Label></View><Icon name={atBook ? 'play' : 'chevron'} color={colors.secondary} size={20} />
       </Pressable>{!row.chapter && actions.download ? <IconButton name="download" label={`Download ${row.entry.title}`} onPress={() => void download(row.entry)} disabled={busy} /> : null}</View>
       {detailTab === 'files' && row.entry.chapters?.length ? <ActionButton secondary label={`View ${row.entry.chapters.length} chapters`} onPress={() => setChapterPart(row.entry)} style={styles.fileChapters} /> : null}
@@ -425,7 +479,9 @@ const styles = StyleSheet.create({
   panes: { flex: 1, flexDirection: 'row', minHeight: 0 }, detailPane: { flex: 1, minWidth: 0 }, master: { width: '34%', maxWidth: 325, flexGrow: 0, borderRightWidth: StyleSheet.hairlineWidth }, masterContent: { paddingHorizontal: 10, paddingBottom: 20, gap: 4 },
   masterTitle: { marginHorizontal: 6, marginBottom: 8, fontSize: 19, lineHeight: 25 }, masterItem: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 12, padding: 8 }, masterText: { fontSize: 14, lineHeight: 19, fontWeight: '700' },
   resume: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, marginTop: 9, borderRadius: 8, paddingVertical: 5, paddingHorizontal: 12 },
-  root: { flex: 1, minHeight: 0 }, heading: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, gap: 8 }, pageTitle: { fontSize: 27, lineHeight: 34, flex: 1 },
+  bookCopy: {width:'100%'}, bookTitle: {fontFamily:'serif',fontSize:37,lineHeight:45,fontWeight:'700'}, bookActions:{flexDirection:'row',flexWrap:'wrap'}, bookResume:{flexGrow:1,borderRadius:26},
+  previousChapters:{minHeight:42,alignSelf:'flex-start',justifyContent:'center'},
+  bookRow:{borderRadius:0,borderWidth:0,paddingHorizontal:12}, root: { flex: 1, minHeight: 0 }, heading: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, gap: 8 }, pageTitle: { fontSize: 27, lineHeight: 34, flex: 1 },
   copy: { flex: 1, minWidth: 0 }, sources: { flexDirection: 'row', marginHorizontal: 20, borderRadius: 13, padding: 4, marginBottom: 16 }, source: { flex: 1, minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   list: { paddingHorizontal: 20, paddingBottom: 28 }, listHeader: { gap: 20 }, columns: { gap: 16 }, shelfItem: { marginBottom: 24, gap: 10 }, shelfRow: { flexDirection: 'row', alignItems: 'center', gap: 16 }, shelfCopy: { gap: 4, flexShrink: 1 },
   shelfToolbar: { flexDirection: 'row', alignItems: 'center', gap: 4 }, sectionHeading: { fontSize: 21, lineHeight: 28, flexShrink: 1 }, continueStrip: { gap: 12 }, continueCard: { flexDirection: 'row', gap: 12, padding: 14, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', minHeight: 110 }, itemTitle: { fontSize: 16, lineHeight: 23, fontWeight: '600' }, small: { fontSize: 13, lineHeight: 20, marginTop: 4 },

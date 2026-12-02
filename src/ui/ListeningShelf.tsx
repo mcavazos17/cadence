@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { RecentListen } from '../listening/recent';
-import { ActionButton, Artwork, IconButton, Label } from './components';
+import { Artwork, IconButton, Label } from './components';
 import { MotionPressable } from './Motion';
 import { useCadenceTheme } from './theme';
 import { Icon } from './Icons';
+import { glassMaterial } from './glass';
+import type { CoverOrigin } from './BookCoverRoute';
 
 export const mediaLabel = { music: 'Song', audiobook: 'Audiobook', podcast: 'Podcast' } as const;
 export const crate = require('../../assets/record-crate.jpg');
@@ -15,7 +17,7 @@ export function ListenArtwork({ item, size, portrait = false, onDisplay }: { ite
   return <Artwork fit={book ? 'contain' : 'cover'} title={item.title} uri={item.artworkUri} kind={ref?.kind} entityId={ref?.id ?? item.artworkTrackId ?? item.id}
     mediaKind={item.mediaKind} onDisplay={onDisplay} albumId={item.artworkAlbumId} size={size}
     release={item.artist && item.albumTitle ? { artist: item.artist, title: item.albumTitle } : undefined}
-    style={{ height: book && portrait ? size * 1.1 : size, borderRadius: 9 }} />;
+    style={{ height: book && portrait ? size * 1.04 : size, borderRadius: 9 }} />;
 }
 
 export function MediaRow({ title, subtitle, detail, artwork, onPress, onActions, showPlay = false }: {
@@ -34,34 +36,49 @@ export function MediaRow({ title, subtitle, detail, artwork, onPress, onActions,
 
 export function CrateArtwork({ size = 62 }: { size?: number }) { return <Image source={crate} style={{ width: size, height: size, borderRadius: 8 }} accessible={false} />; }
 
-export function ResumeSpotlight({ item, onPlay }: { item: RecentListen; onPlay: () => void }) {
-  const { colors } = useCadenceTheme();
-  const { width, fontScale } = useWindowDimensions();
+export function ResumeSpotlight({ item, onPlay, onOpenBook, onShowRecent }: { item: RecentListen; onPlay: () => void; onShowRecent?: () => void; onOpenBook?: (source: CoverOrigin) => void }) {
+  const { colors, appearance, solidSurfaces } = useCadenceTheme();
+  const glass = glassMaterial(colors, appearance, solidSurfaces);
+  const { width, height } = useWindowDimensions();
   const [cover, setCover] = useState<string>();
-  const compact = width < 350 || fontScale > 1.35;
+  const [hidden, setHidden] = useState(false);
+  const jacket = useRef<React.ComponentRef<typeof View>>(null);
   const book = item.mediaKind === 'audiobook';
+  const size = Math.floor(Math.min(340, width * .73, height * .34));
   const action = item.mediaKind === 'music' ? 'Play' : 'Resume';
-  return <View style={[styles.hero, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-    {cover && <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
-      <Image source={{ uri: cover }} blurRadius={28} resizeMode="cover" style={[StyleSheet.absoluteFill, { opacity: .24 }]} />
-    </View>}
-    <ListenArtwork onDisplay={setCover} item={item} size={compact ? 76 : Math.min(166, Math.round(width * .375))} portrait />
-    <View style={styles.heroCopy}><Label numberOfLines={3} style={styles.heroTitle}>{item.title}</Label>
-      {!!item.artist && <Label numberOfLines={2}>{item.artist}</Label>}
-      <Label tone="secondary" style={styles.subtitle}>{mediaLabel[item.mediaKind]}</Label>
-      {!!item.chapterLabel && book && <Label numberOfLines={2} style={styles.subtitle}>{item.chapterLabel}</Label>}
+  const artwork = <ListenArtwork onDisplay={setCover} item={item} size={size} portrait />;
+  return <View style={styles.hero}>
+    <View ref={jacket} collapsable={false} style={{ alignSelf: 'center', opacity: hidden ? 0 : 1 }}>
+      {book && onOpenBook ? <MotionPressable pressScale={.99} accessibilityRole="button" accessibilityLabel={`Open ${item.title} details`}
+        onPress={() => onOpenBook({ item, uri: cover, anchor: jacket, setHidden })}>{artwork}</MotionPressable> : artwork}
+    </View>
+    <View style={[glass.panel, styles.heroCopy]}>
+      <View style={styles.eyebrow}><Label tone="secondary" style={styles.subtitle}>{book ? 'Continue listening' : 'Recently played'}</Label>
+        {onShowRecent && <MotionPressable accessibilityRole="button" accessibilityLabel="See all recently played" onPress={onShowRecent} hitSlop={8}>
+          <Label tone="secondary" style={styles.subtitle}>See all ›</Label></MotionPressable>}</View>
+      <View style={styles.caption}>
+        <View style={styles.copy}>
+          <Label numberOfLines={3} style={styles.heroTitle}>{item.title}</Label>
+          <Label tone="secondary" numberOfLines={2} style={styles.subtitle}>{[item.artist, mediaLabel[item.mediaKind]].filter(Boolean).join(' · ')}</Label>
+          {book && item.chapterLabel && <Label tone="secondary" numberOfLines={2} style={styles.subtitle}>{item.chapterLabel}</Label>}
+        </View>
+        <MotionPressable accessibilityRole="button" accessibilityLabel={action + ' ' + item.title} onPress={onPlay}
+          style={[styles.resume, {backgroundColor: colors.accent}]}><Icon name="play" color={colors.onAccent} size={24} /></MotionPressable>
+      </View>
       {typeof item.fraction === 'number' && <View style={[styles.track, { backgroundColor: colors.border }]}>
         <View style={{ width: `${Math.max(0, Math.min(1, item.fraction)) * 100}%`, height: 4, backgroundColor: colors.accent }} />
       </View>}
-      <ActionButton label={action} accessibilityLabel={action + ' ' + item.title} icon="play" onPress={onPlay} style={styles.resume} />
     </View>
   </View>;
 }
 const styles = StyleSheet.create({
-  hero: { overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 14, padding: 15, paddingVertical: 21, borderWidth: StyleSheet.hairlineWidth, borderRadius: 17 },
-  heroCopy: { flex: 1, minWidth: 0, gap: 3 }, heroTitle: { fontSize: 23, lineHeight: 27, fontWeight: '700', letterSpacing: -.5 },
+  hero: {paddingTop: 16},
+  heroCopy: { marginTop: 0, padding: 16, gap: 7, borderRadius: 18 },
+  eyebrow: {flexDirection:'row', justifyContent:'space-between', gap:8, alignItems:'center'},
+  caption: {flexDirection:'row',alignItems:'center',gap:12},
+  heroTitle: {fontSize: 24, lineHeight: 29, fontWeight: '700', letterSpacing: -.55},
   track: { height: 4, borderRadius: 3, overflow: 'hidden', marginTop: 6 },
-  resume: { minHeight: 44, marginTop: 9, borderRadius: 24, paddingHorizontal: 8 },
+  resume: { width: 48, height:48, borderRadius:24, alignItems:'center', justifyContent:'center' },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 73 }, rowMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   copy: { flex: 1, minWidth: 0, gap: 3 }, rowTitle: { fontSize: 17, lineHeight: 22, fontWeight: '700' },
   subtitle: { fontSize: 13, lineHeight: 18 },

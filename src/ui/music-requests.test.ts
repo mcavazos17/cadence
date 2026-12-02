@@ -8,6 +8,8 @@ import * as review from '../music-requests/catalog-review';
 import * as wire from '../music-requests/types';
 import * as bookSearch from '../audiobook-requests/search';
 import * as spelling from '../discovery/spelling';
+import { glassMaterial } from './glass';
+import { palettes } from './palettes';
 type Node = { type: any; props: Record<string, any> };
 function walk(node: any): Node[] { return !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.props?.children), ...walk(node.props?.ListHeaderComponent), ...walk(node.props?.ListEmptyComponent), ...walk(node.props?.ListFooterComponent)]; }
 function find(tree: Node, predicate: (props: Record<string, any>, node: Node) => boolean): Node { const found = walk(tree).find(node => predicate(node.props || {}, node)); assert.ok(found); return found; }
@@ -30,7 +32,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     '../audiobook-requests/search': bookSearch, '../discovery/spelling': spelling,
     expo: { uuid: { v4: () => '00000000-0000-4000-8000-000000000003' } }, '../music-requests/model': { MusicRequestsModel }, '../music-requests/types': wire,
     './components': Object.fromEntries(['ActionButton', 'Artwork', 'CollectionLink', 'IconButton', 'Label', 'Notice', 'Title'].map(name => [name, name]).concat([['durationLabel', (n: number) => String(n)] as any])),
-    './SongLookup': { SongLookup: 'SongLookup' }, './CandidatePreview': { CandidatePreview: 'CandidatePreview' }, './Icons': { Icon: 'Icon' }, './theme': { ListeningDeskTheme: ({ children }: { children: Node }) => children, useCadenceTheme: () => ({ colors: {} }) }, './ArtistProfile': { ArtistProfile: 'ArtistProfile', AlbumProfile: 'AlbumProfile', DiscoveryArtwork: 'DiscoveryArtwork', DiscoveryReleaseProfile: 'DiscoveryReleaseProfile' }, './MusicRequestsPanel': { MusicRequestsPanel: 'MusicRequestsPanel' }, ...imports,
+    './SongLookup': { SongLookup: 'SongLookup' }, './CandidatePreview': { CandidatePreview: 'CandidatePreview' }, './Icons': { Icon: 'Icon' }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark') }) }, './ArtistProfile': { ArtistProfile: 'ArtistProfile', AlbumProfile: 'AlbumProfile', DiscoveryArtwork: 'DiscoveryArtwork', DiscoveryReleaseProfile: 'DiscoveryReleaseProfile' }, './MusicRequestsPanel': { MusicRequestsPanel: 'MusicRequestsPanel' }, ...imports,
   };
   const module = { exports: {} as Record<string, (props: any) => Node> };
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;

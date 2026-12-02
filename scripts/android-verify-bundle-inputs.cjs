@@ -12,6 +12,7 @@ function sources(value) {
 }
 const bundled = sources(map);
 const required = [
+  'src/ui/LaunchReveal.tsx', 'src/ui/BookCoverRoute.tsx', 'src/ui/MidnightBackdrop.tsx', 'src/ui/CadenceBackdrop.tsx', 'src/ui/glass.ts',
   'src/listening/book-cache-native.ts', 'src/listening/book-details.ts',
   'src/listening/recent.ts', 'src/listening/recent-native.ts', 'src/session/music-history.ts',
   'src/ui/ListeningShelf.tsx', 'src/ui/MixedLibrary.tsx', 'src/ui/PlayerVisuals.tsx', 'src/ui/SavedPlaces.tsx',

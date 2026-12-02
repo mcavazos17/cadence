@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
+import { FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
   useWindowDimensions, type FlatListProps, type KeyboardEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import { FlatList as GestureList, GestureDetector, GestureHandlerRootView, GestureStateManager, ScrollView as GestureScroll, State,
   usePanGesture, type PanGesture } from 'react-native-gesture-handler';
@@ -69,12 +69,12 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   const theme = useCadenceTheme();
   const appearance = dark ? 'dark' : theme.appearance;
   const colors = dark ? palettes.cyberpunk.colors : theme.colors;
-  const glass = glassMaterial(colors, appearance);
+  const solid = theme.solidSurfaces;
+  const glass = dark ? glassMaterial(colors, appearance, solid) : theme.material;
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const [measuredHeight, setMeasuredHeight] = useState<number>();
   const [keyboardTop, setKeyboardTop] = useState(() => Keyboard.metrics()?.screenY);
-  const [solid, setSolid] = useState(true);
   const { maxHeight, offset, safeBottom } = sheetGeometry(measuredHeight ?? window.height, insets.top, insets.bottom, keyboardTop);
   const translation = useSharedValue(0);
   const actualHeight = useSharedValue(maxHeight);
@@ -90,18 +90,6 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', onKeyboard);
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardTop(undefined));
     return () => { show.remove(); hide.remove(); };
-  }, []);
-  useEffect(() => {
-    let current = true;
-    let notified = false;
-    const update = (enabled: boolean) => { notified = true; setSolid(enabled); };
-    const subscription = Platform.OS === 'ios'
-      ? AccessibilityInfo.addEventListener('reduceTransparencyChanged', update)
-      : AccessibilityInfo.addEventListener('highTextContrastChanged', update);
-    const initial = Platform.OS === 'ios' ? AccessibilityInfo.isReduceTransparencyEnabled()
-      : Platform.OS === 'android' ? AccessibilityInfo.isHighTextContrastEnabled() : Promise.resolve(false);
-    void initial.then(enabled => { if (current && !notified) setSolid(enabled); }).catch(() => {});
-    return () => { current = false; subscription.remove(); };
   }, []);
   useEffect(() => () => {
     clearTimeout(fallback.current);
@@ -169,7 +157,8 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
     <GestureDetector gesture={pan}><Animated.View onLayout={e => actualHeight.set(e.nativeEvent.layout.height)} accessibilityViewIsModal onAccessibilityEscape={close}
       style={[styles.sheet, dragStyle, { maxHeight, marginBottom: offset, paddingLeft: insets.left, paddingRight: insets.right,
         paddingBottom: safeBottom, borderColor: glass.edge, borderTopColor: glass.highlight,
-        backgroundColor: nativeGlass ? 'transparent' : solid ? colors.surface : glass.sheet },
+        backgroundColor: nativeGlass ? 'transparent' : glass.sheet,
+        backgroundImage: fullScreen || nativeGlass ? undefined : glass.panel.backgroundImage },
         fullScreen && { flex: 1, maxHeight: '100%', paddingTop: insets.top, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderWidth: 0, backgroundColor: colors.background }]}>
       {nativeGlass && <GlassView accessible={false} pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glass]}
         glassEffectStyle="regular" colorScheme={appearance} tintColor={colors.surface + '8C'} />}

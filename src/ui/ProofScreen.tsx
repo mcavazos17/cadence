@@ -1,3 +1,7 @@
+import { MidnightBackdrop } from './MidnightBackdrop';
+import { BookCoverRoute, type CoverOrigin } from './BookCoverRoute';
+import { CadenceBackdrop } from './CadenceBackdrop';
+import { glassMaterial } from './glass';
 import { ThemePicker } from './ThemePicker';
 import { SharedMusic } from './SharedMusic';
 import { GlassSheet, SheetScrollView } from './GlassSheet';
@@ -95,7 +99,8 @@ const LibraryPanel = memo(function LibraryPanel({ visible, children }: { visible
  * playback lifetime; changing theme, route or window size cannot create a player. */
 export function ProofScreen(props: ProofScreenProps) {
 
-  const { colors, appearance } = useCadenceTheme();
+  const { colors, appearance, solidSurfaces } = useCadenceTheme();
+  const glass = glassMaterial(colors, appearance, solidSurfaces);
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const screenStyle = [styles.root, {
@@ -144,6 +149,10 @@ export function ProofScreen(props: ProofScreenProps) {
   const libraryDetail = libraryKind === 'music' ? !!props.browser?.canGoBack : spokenDetails[libraryKind];
   const [visited, setVisited] = useState({ library: false, books: false, podcasts: false });
   const [playerOpen, setPlayerOpen] = useState(false);
+  const [bookRoute, setBookRoute] = useState<{source:CoverOrigin; scope?:string}>();
+  const activeBookRoute = bookRoute?.scope === props.libraryScope ? bookRoute : undefined;
+  const routeRef = useRef(activeBookRoute); routeRef.current = activeBookRoute;
+  useEffect(() => { setBookRoute(undefined); }, [props.libraryScope]);
 
   const [actionError, setActionError] = useState<string>();
   const current = props.playback.snapshot.queue[props.playback.snapshot.index];
@@ -244,10 +253,10 @@ export function ProofScreen(props: ProofScreenProps) {
   const backAction = useRef(back);
   backAction.current = back;
   useEffect(() => {
-    if (!focused || (!mixed && libraryKind !== 'music' && libraryDetail && section === 'library' && !tool) || (tool && tool.page !== 'downloads')) return;
+    if (!focused || activeBookRoute || (!mixed && libraryKind !== 'music' && libraryDetail && section === 'library' && !tool) || (tool && tool.page !== 'downloads')) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => backAction.current());
     return () => listener.remove();
-  }, [focused, section, libraryKind, libraryDetail, mixed, tool]);
+  }, [focused, section, libraryKind, libraryDetail, mixed, tool, activeBookRoute]);
   const playbackError = props.playback.snapshot.error;
   // Native failures may arrive after the initiating action has completed. Surface
   // them outside the full player, using fixed copy rather than exception details.
@@ -263,6 +272,7 @@ export function ProofScreen(props: ProofScreenProps) {
     || (props.connection.phase !== 'approval' && (props.catalog.tracks.length > 0 || !!props.catalog.recentListens?.length || !!current));
 
   if (props.connection.phase === 'restoring') return <View style={screenStyle}>
+    <CadenceBackdrop />
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
     <View style={[styles.brandBar, { borderBottomColor: colors.border }]}><View style={styles.brand}>
       <CadenceMark size={24} color="#F68A2F" /><Label style={styles.brandName}>Cadence</Label>
@@ -272,11 +282,13 @@ export function ProofScreen(props: ProofScreenProps) {
   </View>;
 
   if (!showLibrary) return <View style={screenStyle}>
+    <CadenceBackdrop />
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
     <ConnectionForm connection={props.connection} onConnect={url => run(() => props.onConnect(url))} onEnroll={(code, name) => run(() => props.onEnroll(code, name))} onCancelApproval={() => run(props.onDisconnect)} onDiscoverPodcasts={props.onDiscoverPodcasts} onDownloads={props.downloads?.open} actionError={actionError} />
   </View>;
 
   return <View style={screenStyle}>
+    {section === 'home' && !tool && props.catalog.recentListens?.length ? <MidnightBackdrop /> : <CadenceBackdrop />}
     {props.browser?.musicRequests?.scopeKey && props.onPlayImported && props.onViewImported ? <SharedMusic
       key={props.browser.musicRequests.scopeKey} scope={props.browser.musicRequests.scopeKey} refresh={refresh}
       manualVideoUrl={manualImport?.scope === importScope ? manualImport?.url : undefined}
@@ -291,6 +303,7 @@ export function ProofScreen(props: ProofScreenProps) {
         setTools([]); setPlayerOpen(false); setMixed(false); setLibraryKind('music'); setSection('library');
       }} /> : null}
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
+    <View style={styles.page} collapsable={false} aria-hidden={!!activeBookRoute} accessibilityElementsHidden={!!activeBookRoute} importantForAccessibility={activeBookRoute ? 'no-hide-descendants' : 'auto'} pointerEvents={activeBookRoute ? 'none' : 'auto'}>
     <View style={styles.appBody}>
       <View style={styles.singlePane}>
         {!tool && <View style={[styles.brandBar, { borderBottomColor: colors.border }]}>
@@ -307,7 +320,7 @@ export function ProofScreen(props: ProofScreenProps) {
           action={playbackRecoveryLabel ? refresh : undefined} actionLabel={playbackRecoveryLabel} /></View> : null}
         {props.connection.phase !== 'connected' && !(inMore && category === 'Server connection') ? <View style={styles.banner}><Notice message={props.connection.message || 'Can’t reach your server. Your library stays here while you reconnect.'} action={refresh} actionLabel="Try again" /></View> : null}
         <View style={[styles.page, !!tool && styles.hidden]}><MotionScene variant="media" direction={direction} style={styles.page} destination={tab}>
-        <LibraryPanel visible={section === 'home' && !tool}><HomePane onSaveTrack={props.savedMusic && (id => openTool('saved', id))} recentListens={props.catalog.recentListens} onShowRecent={() => changeTab('library')} onPlayRecent={props.catalog.onPlayRecent ? playRecent : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.homeLoading ?? props.catalog.loading} recentLoading={props.catalog.recentLoading} albumsLoading={props.catalog.albumsLoading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? openAlbum : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onRediscovery={props.onRediscovery && (() => openTool('rediscovery'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
+        <LibraryPanel visible={section === 'home' && !tool}><HomePane onOpenBook={props.spoken ? source => setBookRoute({source,scope:props.libraryScope}) : undefined} onSaveTrack={props.savedMusic && (id => openTool('saved', id))} recentListens={props.catalog.recentListens} onShowRecent={() => changeTab('library')} onPlayRecent={props.catalog.onPlayRecent ? playRecent : undefined} tracks={props.catalog.homeSongs ?? props.catalog.tracks} albums={props.catalog.albums ?? props.browser?.snapshot.items.filter((item): item is Album => item.kind === 'album' && item.available)} loading={props.catalog.homeLoading ?? props.catalog.loading} recentLoading={props.catalog.recentLoading} albumsLoading={props.catalog.albumsLoading} snapshot={props.playback.snapshot} onLibrary={openLibrary} onPlayTrack={props.catalog.onPlayHomeSong ? id => void run(() => props.catalog.onPlayHomeSong!(id)) : playTrack} onOpenAlbum={props.browser ? openAlbum : undefined} onOpenPlayer={() => setPlayerOpen(true)} onToggle={() => void (props.playback.snapshot.status === 'playing' ? commands.pause() : commands.play())} onDownloads={props.downloads && (() => openTool('downloads'))} onSaved={props.savedMusic && (() => openTool('saved'))} onDiscovery={props.onDiscovery && (() => openTool('weekly'))} onRediscovery={props.onRediscovery && (() => openTool('rediscovery'))} onLikedSongs={props.onDiscovery && (() => openTool('liked'))} /></LibraryPanel>
         <View style={[styles.page, section !== 'library' && section !== 'search' && styles.hidden]}>
           {section === 'library' && (mixed || !libraryDetail) && <>
             <Title style={styles.pageTitle}>Library</Title>
@@ -317,8 +330,8 @@ export function ProofScreen(props: ProofScreenProps) {
                 const selected = mixed ? kind === 'all' : libraryKind === kind;
                 return <MotionPressable key={kind} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
                   onPress={() => { if (kind === 'all') setMixed(true); else openLibrary(kind); }}
-                  style={[styles.chip, { backgroundColor: selected ? colors.accent : colors.surface }]}>
-                  <Label style={{ fontWeight: '600', color: selected ? colors.onAccent : colors.text }}>{label}</Label>
+                  style={[styles.chip, selected ? glass.selectedPill : glass.pill]}>
+                  <Label style={{ fontWeight: '600', color: selected ? glass.selectedText : colors.text }}>{label}</Label>
                 </MotionPressable>;
               })}
             </ScrollView></View>
@@ -334,13 +347,13 @@ export function ProofScreen(props: ProofScreenProps) {
           {(['books', 'podcasts'] as const).map(kind => visited[kind] ? <LibraryPanel key={kind + (props.libraryScope ?? '')} visible={section === 'library' && !mixed && libraryKind === kind && !tool}>{props.spoken ? <SpokenBrowser kind={kind} openEntry={openEntry && openEntry.scope === props.libraryScope && kind === (openEntry.entry.kind === 'book' ? 'books' : 'podcasts') ? openEntry : undefined} onExitRequests={exitBookRequests} onDetailChange={onSpokenDetail} active={focused && !tool && section === 'library' && !mixed && libraryKind === kind} searchSignal={signals[kind]} requestsSignal={kind === 'books' ? signals.requests : undefined} actions={{ ...props.spoken, openDownloads: props.downloads && (() => openTool('downloads')), checkServer: refresh }} /> : <View style={styles.banner}><Notice message={`${kind === 'books' ? 'Audiobooks' : 'Podcasts'} need an updated Cadence Server. Your existing music library remains available.`} action={refresh} actionLabel="Check server again" />{props.downloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={props.downloads.open} /> : null}</View>}</LibraryPanel> : null)}
         </View>
         {inMore && !category && <ScrollView contentContainerStyle={[styles.moreContent, expanded && styles.moreWide]}>
-          <View style={styles.moreGroup}>
+          <View style={[glass.panel, styles.moreGroup]}>
             <Label accessibilityRole="header" style={styles.moreHeading}>Your library</Label>
             {props.downloads && <MenuRow label="Downloads" icon="download" onPress={() => openTool('downloads')} />}
             <MenuRow label="Requests" detail={libraryKind === 'books' ? 'Audiobooks' : 'Music'} icon="queue" onPress={() => search(true)} />
             {props.browser?.musicRequests?.enabled && <MenuRow label="Import from YouTube" icon="play" onPress={() => setVideoLink('')} />}
           </View>
-          <View style={styles.moreGroup}>
+          <View style={[glass.panel, styles.moreGroup]}>
             <Label accessibilityRole="header" style={styles.moreHeading}>Preferences</Label>
             <MenuRow label="Appearance" detail={props.themePreference === 'system' ? 'Follow device' : palettes[props.themePreference].name} icon="grid" onPress={() => setCategory('Appearance')} />
             <PlaybackOptions snapshot={props.playback.snapshot} commands={commands} trigger={open =>
@@ -359,6 +372,23 @@ export function ProofScreen(props: ProofScreenProps) {
         <Label tone="secondary">Opening audiobook…</Label></View>
     </View> : <LiveMiniPlayer expanded={expanded} commands={commands} onExpand={() => setPlayerOpen(true)} />}
     <CadenceTabBar value={tab} onChange={changeTab} />
+    </View>
+    {activeBookRoute && props.spoken && <BookCoverRoute source={activeBookRoute.source} onClose={() => setBookRoute(undefined)}
+      actions={{...props.spoken,
+        play: async selection => {
+          await props.spoken!.play(selection);
+          if (routeRef.current === activeBookRoute) setPlayerOpen(true);
+        },
+        playRecent: props.catalog.onPlayRecent ? async item => {
+          await props.catalog.onPlayRecent!(item);
+          if (routeRef.current === activeBookRoute) setPlayerOpen(true);
+        } : props.spoken.playRecent,
+        playOfflineChapter: props.spoken.playOfflineChapter && (async (item, selection) => {
+          await props.spoken!.playOfflineChapter!(item, selection);
+          if (routeRef.current === activeBookRoute) setPlayerOpen(true);
+        }),
+        openDownloads: props.downloads && (() => {setBookRoute(undefined); openTool('downloads');}),
+      }} />}
     <GlassSheet visible={videoLink !== undefined} onRequestClose={closeImport} accessibilityLabel="Dismiss YouTube link entry">
       <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pasteContent}>
             <View style={styles.menuTitle}><Title>Import from YouTube</Title><IconButton name="close" label="Close import" onPress={closeImport} /></View>
@@ -508,7 +538,7 @@ const styles = StyleSheet.create({
   menuRow: { minHeight: 54, flexDirection: 'row', gap: 14, alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   moreContent: { width: '100%', maxWidth: 860, alignSelf: 'center', paddingHorizontal: 22, paddingTop: 20, paddingBottom: 32, gap: 28 },
   moreWide: { flexDirection: 'row', alignItems: 'flex-start', columnGap: 36 },
-  moreGroup: { flexGrow: 1, flexBasis: 'auto', minWidth: 0, flexShrink: 1 },
+  moreGroup: { padding: 14, borderRadius: 20, flexGrow: 1, flexBasis: 'auto', minWidth: 0, flexShrink: 1 },
   moreHeading: { fontSize: 19, lineHeight: 25, fontWeight: '700', marginBottom: 6 },
   menuCopy: { flex: 1, minWidth: 0 }, moreCopy: { paddingVertical: 9, gap: 2 },
   rowDetail: { fontSize: 14, lineHeight: 20 },

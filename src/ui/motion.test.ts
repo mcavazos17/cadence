@@ -7,6 +7,7 @@ import { palettes, validTheme } from './palettes';
 import { DiscoveryBrowser, likedSongLink } from './discovery-browser';
 import { bookTimeline } from '../listening/book-timeline';
 import * as historyLabels from './spotify-history-label';
+import { glassMaterial } from './glass';
 import { savedTracksId } from '../session/discovery-wire';
 
 type Node = { type: string; props: Record<string, any> };
@@ -41,7 +42,7 @@ test('Spotify actions reflow under track details for enlarged text and narrow vi
       useWindowDimensions: () => size, Linking: {openURL: async (url: string) => { opened.push(url); }}},
     'react-native-safe-area-context': {}, '../session/discovery-wire': {savedTracksId},
     './RediscoveryMix': {RediscoveryMix:'RediscoveryMix'}, './spotify-history-label': historyLabels,
-    './discovery-browser': {DiscoveryBrowser, likedSongLink}, './theme': {useCadenceTheme: () => ({colors: palettes.dark.colors})},
+    './discovery-browser': {DiscoveryBrowser, likedSongLink}, './theme': {useCadenceTheme: () => ({colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark')})},
     './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {}, './SpotifyLikesReview': {},
   });
   const url = 'https://open.spotify.com/track/0123456789012345678901';
@@ -78,7 +79,7 @@ test('Liked Songs preserves its title, summary and three icon filters across Mis
       useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     'react-native-safe-area-context': {}, '../session/discovery-wire': { savedTracksId },
     './RediscoveryMix': {RediscoveryMix:'RediscoveryMix'}, './spotify-history-label': historyLabels,
-    './discovery-browser': { DiscoveryBrowser, likedSongLink }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },
+    './discovery-browser': { DiscoveryBrowser, likedSongLink }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark') }) },
     './components': {}, './Icons': {}, './Motion': {}, './SelectedReleases': {}, './SpotifyLikesReview': { SpotifyLikesReview: 'Reviews' },
   });
   function render(enabled: boolean) {
@@ -125,12 +126,13 @@ test('Liked Songs preserves its title, summary and three icon filters across Mis
 
 function musicHomeFixture(width = 390, fontScale = 1) {
   return load('./HomePane.tsx', {
+    './glass':{glassMaterial:()=>({})},
     './spotify-history-label': historyLabels,
     './ListeningShelf': { ResumeSpotlight: 'Spotlight', MediaRow: 'MediaRow', ListenArtwork: 'ListenArtwork', mediaLabel: {music:'Song', audiobook:'Audiobook', podcast:'Podcast'} },
     './GlassSheet': { GlassSheet: 'Sheet', SheetScrollView: 'SheetScroll' },
     react: { useState: () => [undefined, () => {}] }, 'react-native': { View: 'View', ScrollView: 'ScrollView', StyleSheet: { create: (style: unknown) => style },
       useWindowDimensions: () => ({ width, fontScale }) },
-    './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },
+    './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark') }) },
     './LoadingSkeleton': { SkeletonGroup: 'LoadingRegion', SkeletonBlock: 'Shape' },
     './components': { Title: 'Title', SectionHeading: 'Heading', Label: 'Label', CollectionLink: 'Link', ActionButton: 'Button', Artwork: 'Artwork' },
     './Motion': { MotionPressable: 'Press' }, './Icons': {},
@@ -166,11 +168,11 @@ function playerFixture(fontScale = 1) {
     react: { memo: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn, useState: (value: unknown) => [value, () => {}] },
     'react-native': { Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale, height: 844}), StyleSheet: { create: (value: unknown) => value }, View: 'View' },
     '@react-native-community/slider': { __esModule: true, default: 'NativeSlider' },
-    './theme': { useCadenceTheme: () => ({ colors, appearance: 'dark' }) },
+    './theme': { useCadenceTheme: () => ({ colors, appearance: 'dark', material: {} }) },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView', SheetFlatList: 'FlatList' }, './glass': { glassMaterial: () => ({}) },
-    './components': {durationLabel: String}, './Icons': {}, './Motion': {}, './PlaybackOptions': {},
+    './components': {durationLabel: String}, './Icons': {}, './Motion': {}, './PlaybackOptions': { PlaybackOptionsSheet: 'PlaybackOptionsSheet' },
     '../playback/controls': {DEFAULT_CONTROLS: {skipForwardSeconds: 30, skipBackwardSeconds: 15}}, './Bookmarks': {}, './ListeningNotes': {},
-    './SourceFacts': { usePlayerSource: () => ({}), SourceFacts: 'SourceFacts' }, './PlayerVisuals': { PlayerArtistCard: 'ArtistCard' },
+    './MidnightBackdrop': { MidnightBackdrop: 'MidnightBackdrop' }, './SourceFacts': { usePlayerSource: () => ({}), SourceFacts: 'SourceFacts' }, './PlayerVisuals': { PlayerArtistCard: 'ArtistCard' },
     './SavedPlaces': { SavedPlaces: 'SavedPlaces' }, '../listening/book-timeline': {bookTimeline},
   });
 }
@@ -271,6 +273,9 @@ test('the book desk seeks embedded chapters in their own file and uses the full 
   assert.ok(findElement(panel, node => node.type === 'SavedPlaces'));
   assert.equal(findElement(panel, node => node.type === 'ArtistCard'), undefined);
   assert.equal(control('Playback position').props.maximumValue, 10);
+  const timer = findElement(panel, node => node.type === 'PlaybackOptionsSheet').props.chapter;
+  assert.equal(timer.title, 'Arrival');
+  assert.equal(timer.endSeconds, 10);
   control('Play chapter 3, Departure').props.onPress();
   await new Promise(resolve => setImmediate(resolve));
   control('Play chapter 1, First').props.onPress();

@@ -19,13 +19,14 @@ import { clearArtwork } from '../src/artwork/cache';
 import { clearMusicMetadata } from '../src/metadata/native';
 import { uuid } from 'expo';
 import { readShelfProgress as readProgress } from '../src/listening/native';
+import { cachedBook } from '../src/listening/book-cache-native';
 import { useRecentListens, clearRecentListens } from '../src/listening/recent-native';
 import { mergeRecentListens, resumeRecentSpoken, type RecentListen } from '../src/listening/recent';
 import { MusicHistoryRecorder, recentPlayableMusic } from '../src/session/music-history';
 import { requestLibraryPage, clearLibraryCache } from '../src/library/native';
 import { resolveQueueReference, restoreQueueJournal } from '../src/offline/queue-restore';
 import { type MusicRequest } from '../src/music-requests/types';
-import { clearQueueJournal } from '../src/offline/queue-journal';
+import { clearQueueJournal, readQueueScope } from '../src/offline/queue-journal';
 import { clearPlaybackPreferences } from '../src/playback/preferences-native';
 import { OfflineRequestGate, parseOfflineRequest } from '../src/listening/offline-request';
 import { OfflineSpokenError } from '../src/listening/offline-spoken';
@@ -502,6 +503,11 @@ export default function Cadence() {
       await browse(destination.scope, destination.title);
     } : undefined}
     spoken={{ recentListens: localListens, offline, playRecent, capabilities: session.capabilities, request: requestSpoken, play: playSpoken, resolveCoverTrack,
+      readOfflineBook: async item => item.progressKind === 'books' ? cachedBook(await readQueueScope(), item.id) : undefined,
+      playOfflineChapter: async (item, selection) => {
+        if (!item.downloadId || selection.entry.id !== item.partId) throw new OfflineSpokenError('Open Downloads to choose a saved part.');
+        await playOffline(item.downloadId, selection);
+      },
       bookRequests: scopeKey && session.capabilities.includes('music-requests') ? { scope: scopeKey, api: session.audiobookRequests } : undefined,
       readProgress: session.capabilities.includes('listening-progress') || (offline && localListens.length > 0) ? readProgress : undefined,
       openDownloads: () => router.push('/downloads'), download: downloads.available && session.capabilities.includes('managed-downloads') ? async (entry, mediaKind, collectionTitle, spoken) => {

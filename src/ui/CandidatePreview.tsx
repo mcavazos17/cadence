@@ -11,7 +11,6 @@ import { DeezerPreviewPlayer } from './DeezerPreviewPlayer';
 import { MotionScene } from './Motion';
 import { useCadenceTheme } from './theme';
 import { GlassSheet, SheetScrollView } from './GlassSheet';
-import { glassMaterial } from './glass';
 
 interface PreviewRequest { candidate: PreviewSelection; preferredSong?: string }
 const PreviewContext = createContext<((value: PreviewRequest) => void) | null>(null);
@@ -42,8 +41,7 @@ type Result =
   | { phase: 'ready'; choices: PreviewEdition[]; listing: PreviewListing; song: SampleTrack };
 
 function PreviewSheet({ candidate, preferredSong, onClose }: PreviewRequest & { onClose: () => void }) {
-  const { colors, appearance } = useCadenceTheme();
-  const glass = glassMaterial(colors, appearance);
+  const { colors, material } = useCadenceTheme();
   const {width, height, fontScale} = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const docked = width >= 690 && height >= 520 && fontScale < 1.45;
@@ -90,8 +88,7 @@ function PreviewSheet({ candidate, preferredSong, onClose }: PreviewRequest & { 
   }, [candidate,preferredSong,selected,revision]);
   const ready = result.phase === 'ready' ? result : undefined;
   const album = ready?.listing.album || candidate.albumTitle || (candidate.kind === 'album' ? candidate.title : undefined);
-  const sheet = <View style={[styles.sheet, docked ? [styles.dockedSheet, {backgroundColor:glass.surface,borderColor:glass.edge,
-    borderTopColor:glass.highlight,width:Math.min(380, Math.floor(width * .48)),maxHeight:Math.floor(height * .56)}] : styles.modalBody]}>
+  const sheet = <View style={[styles.sheet, docked ? [styles.dockedSheet, material.panel, {width:Math.min(380, Math.floor(width * .48)),maxHeight:Math.floor(height * .56)}] : styles.modalBody]}>
       <View style={styles.header}><Artwork title={album || candidate.title} size={44}
         release={album ? {artist:candidate.artist,title:album} : undefined} />
         <View style={styles.copy}><Label tone="accent" style={styles.source}>DEEZER PREVIEW</Label>

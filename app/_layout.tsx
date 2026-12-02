@@ -3,6 +3,10 @@ import { PreviewHost } from '../src/ui/CandidatePreview';
 import { Stack } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useCadenceTheme } from '../src/ui/theme';
+import * as SplashScreen from 'expo-splash-screen';
+import { LaunchReveal } from '../src/ui/LaunchReveal';
+
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export default function RootLayout() {
   return <SafeAreaProvider><AppearancePreferences><PreviewHost><Routes /></PreviewHost></AppearancePreferences></SafeAreaProvider>;
@@ -10,5 +14,5 @@ export default function RootLayout() {
 
 function Routes() {
   const { reducedMotion } = useCadenceTheme();
-  return <Stack screenOptions={{ headerShown: false, animation: reducedMotion ? 'none' : 'default' }} />;
+  return <LaunchReveal onReady={SplashScreen.hide}><Stack screenOptions={{ headerShown: false, animation: reducedMotion ? 'none' : 'default' }} /></LaunchReveal>;
 }

@@ -13,7 +13,7 @@ type Tab = 'favorites' | 'playlists' | 'recent';
 type Row = { kind: 'playlist'; list: PlaylistSummary } | { kind: 'track'; music: ResolvedMusicEntry };
 
 export function SavedMusic({ api, addTrackId, onBack, onImports, embedded }: { api: MusicCollectionsApi; embedded?: boolean; addTrackId?: string; onBack: () => void; onImports?: () => void }) {
-  const { colors } = useCadenceTheme();
+  const { colors, material } = useCadenceTheme();
   const favorites = api.capabilities.includes('favorite-tracks'), collections = api.capabilities.includes('music-collections');
   const [tab, setTab] = useState<Tab>(addTrackId && collections ? 'playlists' : favorites ? 'favorites' : 'playlists');
   const [playlistId, setPlaylistId] = useState<string>();
@@ -117,7 +117,7 @@ export function SavedMusic({ api, addTrackId, onBack, onImports, embedded }: { a
   }, [embedded, playlistId, nameMode, back]);
   const heading = playlistId ? playlist?.name || 'Playlist' : 'Saved music';
   const tabs = [...(favorites ? [{ key: 'favorites' as const, label: 'Favorites' }] : []), ...(collections ? [{ key: 'playlists' as const, label: 'Playlists' }, { key: 'recent' as const, label: 'Recent' }] : [])];
-  return <SafeAreaView edges={embedded ? [] : undefined} style={[styles.root, { backgroundColor: colors.background }]}>
+  return <SafeAreaView edges={embedded ? [] : undefined} style={[styles.root, material.backdrop]}>
     <View style={styles.heading}><IconButton name="back" label={playlistId ? 'Back to playlists' : 'Back to library'} disabled={busy} onPress={back} /><Title style={styles.headingTitle}>{heading}</Title><IconButton name="refresh" label="Refresh saved music" onPress={() => void load()} disabled={loading || more || busy} /></View>
     {!favorites && !collections ? <View style={styles.content}><Notice message="Saved music is not available from this server yet." /></View> : <>
       {!playlistId ? <View style={styles.tabs}>{tabs.map(item => <MotionPressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: item.key === tab }} disabled={busy} onPress={() => { setTab(item.key); setNotice(undefined); }} style={[styles.tab, { borderBottomColor: item.key === tab ? colors.accent : colors.border }]}><Label tone={item.key === tab ? 'accent' : 'secondary'}>{item.label}</Label></MotionPressable>)}</View> : null}

@@ -8,12 +8,12 @@ import { palettes, themeChoices, type ThemePreference } from './palettes';
 import { useCadenceTheme } from './theme';
 
 export function ThemePicker({ preference, onChange }: { preference: ThemePreference; onChange: (value: ThemePreference) => void }) {
-  const { colors, appearance } = useCadenceTheme();
+  const { colors, appearance, material } = useCadenceTheme();
   const { reduceMotion, setReduceMotion } = useAppearancePreference();
   const [writeError, setWriteError] = useState(false);
   const current = preference === 'system' ? palettes[appearance] : palettes[preference];
   return <View style={styles.panel}>
-    <MotionScene destination={preference} variant="artwork" style={[styles.sample, {backgroundColor: current.colors.surface, borderColor: colors.highlight}]}>
+    <MotionScene destination={preference} variant="artwork" style={[styles.sample, material.panel]}>
       <View style={styles.sampleArt} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <View style={[styles.sleeve, styles.backSleeve, {backgroundColor:current.colors.soft, borderColor:current.colors.highlight}]} />
         <View style={[styles.sleeve, styles.frontSleeve, {backgroundColor:current.colors.raised, borderColor:current.colors.secondary}]}>
@@ -39,7 +39,7 @@ export function ThemePicker({ preference, onChange }: { preference: ThemePrefere
         </MotionPressable>;
       })}
     </View>
-    <View style={[styles.motion, {borderColor: colors.border}]}>
+    <View style={[material.panel, styles.motion]}>
       <View style={styles.motionCopy}><Label style={styles.name}>Reduce motion</Label>
         <Label tone="secondary" style={styles.detail}>Your device’s reduced motion setting always takes priority.</Label></View>
       <Switch accessibilityLabel="Reduce motion in Cadence" value={reduceMotion} trackColor={{true:colors.accent,false:colors.border}}
@@ -63,6 +63,6 @@ const styles = StyleSheet.create({
   selection:{backgroundColor:'transparent',borderWidth:2,borderRadius:11},
   name:{fontWeight:'700',fontSize:14}, row:{flexDirection:'row',gap:4,alignItems:'center',minHeight:18},
   stripe:{width:22,height:6,borderRadius:4}, dot:{width:6,height:6,borderRadius:3},
-  motion:{minHeight:68,borderTopWidth:StyleSheet.hairlineWidth,paddingTop:12,flexDirection:'row',alignItems:'center',gap:16},
+  motion:{minHeight:68,padding:14,flexDirection:'row',alignItems:'center',gap:16},
   motionCopy:{flex:1},detail:{fontSize:13,lineHeight:19},
 });

@@ -429,7 +429,7 @@ export function SpotifyLikesReview({
       </View>
     );
     return (
-      <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <View style={styles.root}>
         <ScrollView
           contentContainerStyle={styles.detail}
           keyboardShouldPersistTaps="handled"
@@ -584,7 +584,7 @@ export function SpotifyLikesReview({
   return (
     <>{gallery.heading}
     <FlatList
-      style={[styles.root, { backgroundColor: colors.background }]}
+      style={styles.root}
       contentContainerStyle={gallery.bodyStyle}
       data={items}
       keyExtractor={(item) => item.id}

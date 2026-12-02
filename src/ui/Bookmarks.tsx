@@ -10,7 +10,7 @@ import { ActionButton, durationLabel, IconButton, Label, Notice, Title } from '.
 import { useCadenceTheme } from './theme';
 
 /** Explicit server bookmarks use revision checks; listening position remains locally journaled. */
-export function Bookmarks({ context }: { context: BookmarkContext }) {
+export function Bookmarks({ context, compact = false }: { context: BookmarkContext; compact?: boolean }) {
   const { colors } = useCadenceTheme();
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
   const [items, setItems] = useState<Bookmark[]>([]), [next, setNext] = useState<string>();
@@ -51,7 +51,8 @@ export function Bookmarks({ context }: { context: BookmarkContext }) {
       setEditing(undefined); setName('');
     });
   }
-  return <><ActionButton secondary label="Bookmarks" onPress={() => { setOpen(true); void load(); }} />
+  const show = () => { setOpen(true); void load(); };
+  return <>{compact ? <IconButton name="bookmark" label="Bookmarks" onPress={show} /> : <ActionButton secondary label="Bookmarks" onPress={show} />}
     <GlassSheet visible={open} accessibilityLabel="Dismiss bookmarks" onRequestClose={() => setOpen(false)}>
       <SheetFlatList data={items} keyExtractor={item => item.id} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled"
         ListHeaderComponent={<View style={styles.form}>

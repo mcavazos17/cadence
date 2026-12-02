@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { Label } from './components';
 import { Icon, type IconName } from './Icons';
 import { MotionPressable } from './Motion';
@@ -12,17 +13,31 @@ const tabs: readonly { kind: Destination; label: string; icon: IconName }[] = [
 ];
 
 export function CadenceTabBar({ value, onChange }: { value: Destination; onChange: (value: Destination) => void }) {
-  const { colors } = useCadenceTheme();
-  return <View accessibilityRole="tablist" style={[styles.dock, { borderColor: colors.border, backgroundColor: colors.background }]}>
-    {tabs.map(tab => <MotionPressable key={tab.kind} accessibilityRole="tab" accessibilityLabel={tab.label}
-      accessibilityState={{ selected: tab.kind === value }} onPress={() => onChange(tab.kind)} style={styles.tab}>
-      <Icon name={tab.icon} size={22} color={tab.kind === value ? colors.accent : colors.text} />
-      <Label tone={tab.kind === value ? 'accent' : 'primary'} style={styles.label}>{tab.label}</Label>
-    </MotionPressable>)}
+  const { colors, material, reducedMotion } = useCadenceTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 360;
+  return <View accessibilityRole="tablist" style={[styles.dock, material.panel, styles.dockShape]}>
+    {tabs.map(tab => {
+      const active = tab.kind === value;
+      return <Animated.View key={tab.kind} layout={reducedMotion ? undefined : tabLayout} style={[styles.cell, active && styles.activeCell]}>
+        <MotionPressable accessibilityRole="tab" accessibilityLabel={tab.label} accessibilityState={{ selected: active }}
+          onPress={() => onChange(tab.kind)} style={[styles.tab, active && !compact && styles.horizontal]}>
+          {active && <Animated.View accessible={false} importantForAccessibility="no-hide-descendants" pointerEvents="none"
+            entering={reducedMotion ? undefined : selectFade} style={[StyleSheet.absoluteFill, material.selectedPill]} />}
+          <Icon name={tab.icon} size={20} color={active ? material.selectedText : colors.text} />
+          {(active || !compact) && <Label style={[styles.label, active && { color: material.selectedText, fontWeight: '700' }]}>{tab.label}</Label>}
+        </MotionPressable>
+      </Animated.View>;
+    })}
   </View>;
 }
+const tabLayout = LinearTransition.duration(190);
+const selectFade = FadeIn.duration(110);
 const styles = StyleSheet.create({
-  dock: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth },
-  tab: { flex: 1, minWidth: 0, minHeight: 58, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  label: { fontSize: 12, lineHeight: 17, fontWeight: '600', textAlign: 'center' },
+  dock: { flexDirection: 'row', width: '96%', maxWidth: 540, marginTop: 4, marginBottom: 5, padding: 4, alignSelf: 'center' },
+  dockShape: { borderRadius: 36 },
+  cell: { flex: 1, minWidth: 48 }, activeCell: { flex: 1.5 },
+  tab: { minHeight: 48, paddingHorizontal: 3, paddingVertical: 3, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  horizontal: { flexDirection: 'row', gap: 6 },
+  label: { flexShrink: 1, fontSize: 12, lineHeight: 16, textAlign: 'center' },
 });
