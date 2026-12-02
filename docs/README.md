@@ -1,5 +1,10 @@
 # Cadence mobile: implementation handoff
 
+**Android build 50 · Resume spotlight.** Home puts the latest listen first, followed by other recent songs, books and podcasts. Library opens a mixed list with Music, Podcasts and Books filters. A book’s chapters share one entry. Books → Continue listening keeps the most recently heard unfinished book first after switching back to music. The device records actual playback, including downloads, and merges its history with available server music history. Earlier builds did not record when a book played. Their saved positions remain available, and the next listen establishes its order.
+
+The full player uses the title’s artwork, verified artist imagery and biography when available, and exposes the queue below the controls. An uncredited stage photograph fills an absent artist image. Spoken playback reconciles equivalent saved checkpoints silently. For different positions, open the player’s **Saved places** to revisit the alternative. A deliberate rewind, restart or finish is respected, including during offline reconciliation.
+
+
 **Android build 47.** Android Auto opens to Music, Podcasts, Audiobooks and Downloads. Albums, shows and books request cover grids, while song and episode lists keep their titles and artists readable. The car can load a cover for the currently playing item even when playback started on the phone. Android playback leaves the selected output route to the system and requests long-form media focus.
 
 **Android build 46.** Cold launch shows the Music layout while the saved connection restores, with Downloads still available. Music reserves space for the recent or album shelf above Your library. Podcasts reserves room for subscriptions and episode previews. Audiobooks shows the grid as soon as titles arrive and reserves the resume card while saved positions load. The placeholders use each theme's surface colors and stay still with reduced motion.

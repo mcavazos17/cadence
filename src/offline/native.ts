@@ -67,7 +67,7 @@ export const downloads = {
   retry: (id: string): Promise<DownloadSnapshot> => result(module().retry(id)),
   remove: (id: string): Promise<DownloadSnapshot> => result(module().remove(id)),
   clear: (): Promise<DownloadSnapshot> => available ? result(module().clear()) : Promise.resolve(emptyDownloads),
-  resolve: (id: string): Promise<MediaQueueItem> => result(module().playback(id)),
+  resolve: async (id: string): Promise<MediaQueueItem> => parseOfflinePlayback(await result(module().playback(id)), id).item,
   async resolveSpoken(id: string): Promise<OfflineSpokenPlan> {
     const identity = (value: Awaited<ReturnType<typeof readQueueScope>>) => value && JSON.stringify([value.origin, value.serverId, value.principalId, value.libraryId, value.deviceSessionId]);
     const scope = identity(await readQueueScope());
@@ -78,7 +78,7 @@ export const downloads = {
     return offlineSpokenPlan(item, saved?.spoken);
   },
   async play(id: string) {
-    const item = await result<MediaQueueItem>(module().playback(id));
+    const item = await downloads.resolve(id);
     await playback.setQueue([item]);
     await playback.play();
   },

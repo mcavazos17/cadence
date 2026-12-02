@@ -45,7 +45,7 @@ export function parseOfflinePlayback(raw: unknown, expectedId: string): OfflineP
   const provenance = parseDownloadProvenance(value.spoken, media, String(value.resourceKind), partId);
   return { downloadId: expectedId, trackId: value.trackId, assetId: value.assetId, resourceKind: value.resourceKind as 'track' | 'episode',
     item: { id: partId, mediaKind: media, durationKind: value.resourceKind === 'episode' ? 'estimate' : 'exact', title: text(value.title, true)!, artist: text(value.artist), albumTitle: text(value.albumTitle),
-      ...(value.resourceKind === 'track' ? { artworkTrackId: value.trackId } : { artworkRef: { kind: 'podcast-episodes' as const, id: partId } }),
+      ...(value.resourceKind === 'track' ? { artworkTrackId: value.trackId, catalogSource: { trackId: value.trackId, assetId: value.assetId } } : { artworkRef: { kind: 'podcast-episodes' as const, id: partId } }),
       ...(provenance?.entity.kind === 'books' ? { artworkRef: { kind: 'books' as const, id: provenance.entity.id } } : {}),
       durationSeconds: value.durationSeconds == null ? undefined : value.durationSeconds as number, source: { kind: 'offline', uri: source.uri, headers: {} } },
     provenance };
@@ -61,10 +61,11 @@ export function offlineSpokenPlan(entry: OfflinePlaybackEntry, checkpoint?: Nati
   }
   if (!provenance) return { ...entry,
     notice: 'This saved book can play offline. Its listening position is not linked yet. Open the book in Library while connected and download this part again to link it; the existing file can be kept.' };
-  const item = entry.item;
+  const item = provenance.entity.kind === 'books'
+    ? { ...entry.item, artworkRef: { kind: 'books' as const, id: provenance.entity.id } } : entry.item;
   const part = { id: item.id, kind: entry.resourceKind === 'episode' ? 'episode' as const : 'part' as const,
     title: item.title, author: item.artist, durationSeconds: item.durationSeconds };
-  return { ...entry, provenance, lastPartId: provenance.lastPartId,
+  return { ...entry, item, provenance, lastPartId: provenance.lastPartId,
     selection: { entity: provenance.entity, entry: part, allParts: [part], mediaKind: item.mediaKind as 'audiobook' | 'podcast',
       collectionTitle: item.albumTitle || item.title, startSeconds: 0, resume: true } };
 }

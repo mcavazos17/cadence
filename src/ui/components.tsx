@@ -43,11 +43,12 @@ export function IconButton({ name, label, onPress, disabled = false, active = fa
   </MotionPressable>;
 }
 
-export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', size = 56, title, style, release, visibleAlbum, albumTrackId, albumId }: {
+export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', size = 56, title, style, release, visibleAlbum, albumTrackId, albumId, onDisplay, fit = 'cover' }: {
   uri?: string; entityId?: string; kind?: 'tracks' | 'albums' | 'artists' | 'books' | 'podcast-feeds' | 'podcast-episodes'; mediaKind?: 'music' | 'audiobook' | 'podcast'; size?: number; title: string; style?: StyleProp<ViewStyle>
   release?: { artist: string; title: string };
   visibleAlbum?: boolean;
   albumTrackId?: string; albumId?: string;
+  fit?: 'cover' | 'contain'; onDisplay?: (localUri?: string) => void;
 }) {
   const { colors, reducedMotion } = useCadenceTheme();
   const [cover, setCover] = useState<{ key: string; uri: string }>();
@@ -89,6 +90,7 @@ export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', s
   }, [scope, kind, entityId, edge, key, uri, mediaKind, release?.artist, release?.title, revision, visibleAlbum, fallbackAlbum, rejected]);
   const localUri = uri && /^(file|content):\/\//i.test(uri) ? uri : cover?.key === key ? cover.uri : undefined;
   const failed = !!localUri && rejected?.includes(localUri);
+  useEffect(() => { onDisplay?.(failed ? undefined : localUri); }, [onDisplay, failed, localUri]);
   const retrying = !!localUri && retry?.key === key && retry.uri === localUri;
   useEffect(() => {
     if (!firstFailure || firstFailure.key !== key || firstFailure.uri !== localUri) return;
@@ -105,7 +107,7 @@ export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', s
   let hash = 0;
   for (const char of title.slice(0, 64)) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return <View style={[styles.artwork, { width: size, height: size, backgroundColor: localUri && !failed ? colors.raised : sleeveColors[hash % sleeveColors.length] }, style]}>
-    {localUri && !failed ? <Image key={localUri + (retrying ? ':retry' : '')} source={{ uri: localUri }} resizeMode="cover" fadeDuration={reducedMotion ? 0 : 140} style={StyleSheet.absoluteFill} onError={decodeFailed} accessible={false} importantForAccessibility="no" />
+    {localUri && !failed ? <Image key={localUri + (retrying ? ':retry' : '')} source={{ uri: localUri }} resizeMode={fit} fadeDuration={reducedMotion ? 0 : 140} style={StyleSheet.absoluteFill} onError={decodeFailed} accessible={false} importantForAccessibility="no" />
       : <View style={styles.coverFallback} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {size >= 92 ? <View style={[styles.sleeveRing, { width: size * 1.5, height: size * 1.5, borderRadius: size, top: -size * .65, right: -size * .7, borderWidth: size * .08 }]} /> : null}
         <Icon name={mediaKind === 'audiobook' ? 'book' : mediaKind === 'podcast' ? 'podcast' : 'music'} size={Math.max(18, Math.min(54, size * .32))} color="#F4F8F7" />

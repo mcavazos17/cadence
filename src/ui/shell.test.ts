@@ -40,7 +40,7 @@ function harness(width = 390) {
     useWindowDimensions: () => ({ width, fontScale: 1 }), Platform: { OS: 'android' },
     ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Modal', 'ScrollView', 'StatusBar', 'TextInput', 'View'].map(name => [name, name])) };
   const modules: Record<string, unknown> = {
-    './CadenceTabBar': { CadenceTabBar: 'CadenceTabBar' }, './palettes': { palettes },
+    './MixedLibrary': { MixedLibrary: 'MixedLibrary' }, './CadenceTabBar': { CadenceTabBar: 'CadenceTabBar' }, './palettes': { palettes },
     './GlassSheet': { GlassSheet: 'Modal', SheetScrollView: 'ScrollView' }, './SheetConfirmation': { SheetConfirmation: 'SheetConfirmation' },
     './glass': { glassMaterial: () => ({}) },
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, 'react-native': rn,
@@ -116,9 +116,10 @@ test('restoring uses the Music layout and keeps offline downloads reachable unti
 
 test('media tabs keep the spoken browsers mounted and direct search to the active medium', async () => {
   const app = harness();
-  assert.equal(find(app.render(), 'CadenceTabBar').props.value, 'music');
+  assert.equal(find(app.render(), 'CadenceTabBar').props.value, 'home');
   for (const kind of ['books', 'podcasts']) {
-    find(app.render(), 'CadenceTabBar').props.onChange(kind);
+    find(app.render(), 'CadenceTabBar').props.onChange('library');
+    press(app.render(), kind === 'books' ? 'Books' : 'Podcasts');
     const browser = find(app.render(), 'SpokenBrowser');
     assert.equal(browser.props.kind, kind);
     assert.equal(browser.props.active, true);
@@ -126,7 +127,7 @@ test('media tabs keep the spoken browsers mounted and direct search to the activ
     nodes(app.render()).find(node => node.props.label?.startsWith('Search '))!.props.onPress();
     assert.equal(find(app.render(), 'SpokenBrowser').props.searchSignal, 1);
   }
-  find(app.render(), 'CadenceTabBar').props.onChange('music');
+  find(app.render(), 'CadenceTabBar').props.onChange('home');
   assert.ok(find(app.render(), 'HomePane'));
   assert.ok(nodes(app.render(), false).filter(node => node.type === 'SpokenBrowser').every(node => !node.props.active));
   assert.deepEqual(app.calls, [['refresh'], ['refresh']]);
@@ -151,7 +152,7 @@ test('More on cover and unfolded screens returns from Settings or Downloads to t
     app.props.downloads = { available: true, open() {}, async enqueue() {} };
     app.props.renderTool = (page, back) => ({ type: 'Embedded', props: { page, back } } as any);
     const nav = () => find(app.render(), 'CadenceTabBar').props;
-    nav().onChange('podcasts');
+    nav().onChange('library'); press(app.render(), 'Podcasts');
     nav().onChange('more');
     assert.equal(nav().value, 'more');
     assert.ok(!nodes(app.render()).some(node => node.type === 'Modal'));
@@ -166,7 +167,7 @@ test('More on cover and unfolded screens returns from Settings or Downloads to t
     assert.equal(app.back(), true);
     assert.equal(nav().value, 'more');
     assert.equal(app.back(), true);
-    assert.equal(nav().value, 'podcasts');
+    assert.equal(nav().value, 'library');
     assert.equal(find(app.render(), 'SpokenBrowser').props.active, true);
   }
 });
@@ -174,10 +175,10 @@ test('More on cover and unfolded screens returns from Settings or Downloads to t
 test('audiobook Requests from More opens the book request flow and keeps the music library out of search', () => {
   const app = harness();
   const nav = () => find(app.render(), 'CadenceTabBar').props;
-  nav().onChange('books');
+  nav().onChange('library'); press(app.render(), 'Books');
   nav().onChange('more');
   press(app.render(), 'Requests');
-  assert.equal(nav().value, 'books');
+  assert.equal(nav().value, 'library');
   const browser = find(app.render(), 'SpokenBrowser');
   assert.equal(browser.props.kind, 'books');
   assert.equal(browser.props.requestsSignal, 1);
@@ -223,17 +224,23 @@ test('Liked Songs opens directly inside the shell with an available player and a
   assert.ok(find(app.render(),'HomePane'));
 });
 
-test('listening conflict is initially compact and exposes both unchanged explicit choices', async () => {
+test('alternate places are available on the player without a listening review prompt', () => {
   const app = harness();
-  app.props.listening = { conflict: { local: '34:48', remote: '34:48', keepLocal: async () => { app.calls.push(['local']); }, useRemote: async () => { app.calls.push(['remote']); } } };
-  let tree = app.render();
-  assert.ok(!nodes(tree).some(node => node.props?.label === 'Use server position'));
-  find(tree, 'Notice').props.action();
-  tree = app.render();
-  const choices = nodes(tree).filter(node => node.type === 'ActionButton');
-  assert.ok(choices.some(node => node.props.label === 'Keep this device’s position'));
-  await choices.find(node => node.props.label === 'Use server position')!.props.onPress();
-  assert.deepEqual(app.calls, [['remote']]);
+  const places = { entity: { kind: 'books' as const, id: 'book' }, current: '2:19', alternatives: [] };
+  app.props.listening = { savedPlaces: places };
+  const tree = app.render();
+  assert.ok(!nodes(tree).some(node => node.type === 'Notice'));
+  assert.equal(find(tree, 'PlayerModal').props.savedPlaces, places);
+});
+
+test('Library opens the mixed list, filters by media and returns to All', () => {
+  const app = harness();
+  find(app.render(), 'CadenceTabBar').props.onChange('library');
+  assert.ok(find(app.render(), 'MixedLibrary'));
+  press(app.render(), 'Books');
+  assert.equal(find(app.render(), 'SpokenBrowser').props.kind, 'books');
+  press(app.render(), 'All');
+  assert.ok(find(app.render(), 'MixedLibrary'));
 });
 
 test('cover and unfolded navigation open the same full player and preserve queue identity', async () => {

@@ -4,29 +4,39 @@ import { session } from '../session/native';
 import { artworkScope, rememberTrackAlbum } from '../artwork/cache';
 import type { QueueItem } from '../contracts/playback';
 import { sourceFacts } from '../playback/source-facts';
+import { musicCreditDestination } from '../session/catalog';
 import { Label, terminalFace } from './components';
-import { useCadenceTheme } from './theme';
 
-export function SourceFacts({ source }: { source?: QueueItem['catalogSource'] }) {
-  const { colors } = useCadenceTheme();
-  const [record, setRecord] = useState<{ key: string; facts: string[] }>();
-  const scope = artworkScope(), key = JSON.stringify([scope, source?.trackId, source?.assetId]);
+export function usePlayerSource(item?: QueueItem) {
+  const scope = artworkScope();
+  const sourceTrackId = item?.catalogSource?.trackId;
+  const trackId = item?.mediaKind === 'music' ? sourceTrackId ?? item.artworkTrackId ?? item.id : undefined;
+  const assetId = item?.catalogSource?.assetId;
+  const key = JSON.stringify([scope, trackId, sourceTrackId, assetId]);
+  const [record, setRecord] = useState<{ key: string; facts: string[]; artist?: { id: string; name: string } }>();
   useEffect(() => {
-    if (!source || !scope) return;
+    if (!trackId || !scope || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(trackId)) return;
     let active = true;
-    void session.requestCatalog('/tracks/' + source.trackId).then(detail => {
+    void session.requestCatalog('/tracks/' + trackId).then(detail => {
       if (active && artworkScope() === scope) {
-        rememberTrackAlbum(scope, source.trackId, detail);
-        setRecord({ key, facts: sourceFacts(source, detail) });
+        rememberTrackAlbum(scope, trackId, detail);
+        let artist: { id: string; name: string } | undefined;
+        try {
+          const credit = musicCreditDestination(detail, trackId, 'artist');
+          if (credit.scope.kind === 'artistTracks') artist = { id: credit.scope.id, name: credit.title };
+        } catch { /* Releases can lack an identified artist. */ }
+        setRecord({ key, facts: sourceTrackId ? sourceFacts({ trackId: sourceTrackId, assetId }, detail) : [], artist });
       }
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [key]);
-  if (record?.key !== key || !record?.facts.length) return null;
-  return <View style={[styles.facts, { borderColor: colors.border }]}>{record.facts.map(fact =>
-    <Label key={fact} style={[styles.fact, { borderColor: colors.border }]}>{fact}</Label>)}</View>;
+  }, [scope, trackId, sourceTrackId, assetId, key]);
+  return { scope, record: record?.key === key ? record : undefined };
+}
+
+export function SourceFacts({ facts }: { facts?: string[] }) {
+  if (!facts?.length) return null;
+  return <View style={styles.facts}><Label tone="secondary" style={styles.fact}>{facts.join(' · ')}</Label></View>;
 }
 const styles = StyleSheet.create({
-  facts: { borderLeftWidth: 1, paddingLeft: 12, alignSelf: 'stretch', justifyContent: 'center', flexShrink: 1 },
-  fact: { fontFamily: terminalFace, fontSize: 13, lineHeight: 20, paddingVertical: 9, borderBottomWidth: 1 },
+  facts: { paddingVertical: 6 }, fact: { fontFamily: terminalFace, fontSize: 13, lineHeight: 20 },
 });

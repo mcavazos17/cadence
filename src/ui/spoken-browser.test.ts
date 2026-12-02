@@ -30,6 +30,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   const backHandlers = new Set<() => boolean>();
   const slots: any[] = [], effects: (() => void)[] = []; let cursor = 0;
   const hooks = {
+    useMemo(fn: () => unknown, deps: unknown[]) { const i = cursor++, previous = slots[i]; if (!previous || deps.some((v, index) => !Object.is(v, previous.memoDeps[index]))) slots[i] = { memoDeps:deps, value: fn() }; return slots[i].value; },
     useState(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], (v: any) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }]; },
     useRef(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; },
     useSyncExternalStore(_subscribe: any, read: any) { return read(); },
@@ -113,6 +114,20 @@ test('a populated audiobook shelf without saved progress has no resume carousel 
   assert.equal(list.data.length, 1);
   assert.ok(textOf(list.ListHeaderComponent).includes('Your audiobooks'));
   assert.equal(walk(list.ListHeaderComponent).some(n => n.props?.accessibilityLabel?.startsWith('Continue ')), false);
+});
+test('offline Books resumes the latest unfinished download without visiting the catalog or promoting a completed book', async () => {
+  const played: string[] = [];
+  const ids = [book, last], local = ids.map((id, i) => ({ id, partId:part, mediaKind:'audiobook' as const,
+    title: i ? 'Morning Star' : 'Finished book', progressKind:'books' as const, playedAt:100 - i, positionSeconds:43, downloadId:'a'.repeat(64) }));
+  const f = fixture('books', { capabilities:[], offline:true, recentListens:local,
+    readProgress:async entity => ({ revision:3, epoch:1, partId:part, positionMs:43000, completed:entity.id === book }),
+    request:async () => { throw Error('No catalog access offline'); }, play:async () => { throw Error('No stream offline'); },
+    playRecent:async item => { played.push(item.id); } });
+  f.render(); await tick(); f.render(); await tick();
+  const list = find(f.render(), p => p.numColumns !== undefined).props!;
+  const button = find(list.ListHeaderComponent, p => p.accessibilityLabel?.startsWith('Continue Morning Star'));
+  assert.equal(walk(list.ListHeaderComponent).some(node => node.props?.accessibilityLabel?.startsWith('Continue Finished book')),false);
+  button.props!.onPress(); await tick(); assert.deepEqual(played,[last]);
 });
 test('a filtered book shelf distinguishes pending or failed progress from a genuinely empty result', async () => {
   const invalid = deferred<ProgressPoint>();

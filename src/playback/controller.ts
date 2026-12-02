@@ -75,9 +75,15 @@ export class PlaybackCommandError extends Error {
 function displayItem(item: MediaQueueItem): QueueItem {
   // Explicit allowlist: spreading the command would expose bearer headers to the UI.
   const url = item.mediaKind === 'music' && item.source.kind !== 'offline' ? new URL(item.source.uri) : undefined;
+  const local = item.source.kind === 'offline' && item.mediaKind === 'music' && item.catalogSource;
   const catalogSource = url && musicStreamPath.test(url.pathname)
-    ? { trackId: url.pathname.split('/').at(-2)!, assetId: url.searchParams.get('asset') ?? undefined } : undefined;
+    ? { trackId: url.pathname.split('/').at(-2)!, assetId: url.searchParams.get('asset') ?? undefined }
+    : local && local.trackId === item.id && local.assetId && assetId.test(local.assetId)
+      ? { trackId: item.id, assetId: local.assetId } : undefined;
   return Object.freeze({ id: item.id, title: item.title, artist: item.artist,
+    ...(item.source.kind === 'offline' ? { downloadId: new URL(item.source.uri).pathname.slice('/media/'.length) } : {}),
+    ...(item.bookTiming ? { bookTiming: Object.freeze({ firstChapter: item.bookTiming.firstChapter, starts: Object.freeze([...item.bookTiming.starts]),
+      totalChapters: item.bookTiming.totalChapters, offset: item.bookTiming.offset, duration: item.bookTiming.duration }) } : {}),
     ...(catalogSource ? { catalogSource: Object.freeze(catalogSource) } : {}),
     ...(catalogSource && item.artworkAlbumId ? { artworkAlbumId: item.artworkAlbumId } : {}),
     albumTitle: item.albumTitle, durationSeconds: item.durationSeconds, durationKind: item.durationKind,

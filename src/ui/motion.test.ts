@@ -107,59 +107,36 @@ test('Liked Songs opens All songs, exposes Missing on supported servers and retu
 function musicHomeFixture(width = 390, fontScale = 1) {
   return load('./HomePane.tsx', {
     './spotify-history-label': historyLabels,
-    react: {}, 'react-native': { View: 'View', ScrollView: 'ScrollView', StyleSheet: { create: (style: unknown) => style },
+    './ListeningShelf': { ResumeSpotlight: 'Spotlight', MediaRow: 'MediaRow', ListenArtwork: 'ListenArtwork', mediaLabel: {music:'Song', audiobook:'Audiobook', podcast:'Podcast'} },
+    './GlassSheet': { GlassSheet: 'Sheet', SheetScrollView: 'SheetScroll' },
+    react: { useState: () => [undefined, () => {}] }, 'react-native': { View: 'View', ScrollView: 'ScrollView', StyleSheet: { create: (style: unknown) => style },
       useWindowDimensions: () => ({ width, fontScale }) },
     './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors }) },
     './LoadingSkeleton': { SkeletonGroup: 'LoadingRegion', SkeletonBlock: 'Shape' },
-    './components': { SectionHeading: 'Heading', Label: 'Label', CollectionLink: 'Link', ActionButton: 'Button', Artwork: 'Artwork' },
+    './components': { Title: 'Title', SectionHeading: 'Heading', Label: 'Label', CollectionLink: 'Link', ActionButton: 'Button', Artwork: 'Artwork' },
     './Motion': { MotionPressable: 'Press' }, './Icons': {},
   });
 }
 
-test('Music reserves the shelf before Your library and releases placeholders when reads settle empty', () => {
-  const { HomePane } = musicHomeFixture();
-  const props = { tracks: [], loading: true, recentLoading: true, albumsLoading: true,
-    onPlayRecentSong: () => {}, onOpenAlbum: () => {}, onLibrary: () => {} };
-  const pending = HomePane(props).props.children;
-  const slot = pending.findIndex((child: Node) => child?.props?.label === 'Loading music shelf');
-  const link = pending.findIndex((child: Node) => child?.props?.children?.props?.title === 'Your library');
-  assert.ok(slot >= 0 && slot + 1 === link);
-  assert.ok(findElement(pending, node => node.props.label === 'Loading library songs'));
-  const settled = HomePane({ ...props, loading: false, recentLoading: false, albumsLoading: false });
-  assert.equal(findElement(settled, node => node.type === 'LoadingRegion'), undefined);
-  assert.ok(findElement(settled, node => node.props.label === 'Open your library'));
-});
-
-test('Music keeps playable data during refresh, and startup and pending cards reserve the resolved shelf height', () => {
-  for (const [width, fontScale] of [[390, 1], [768, 1.5]]) {
-    const { HomePane, MusicStartupSkeleton } = musicHomeFixture(width, fontScale);
+test('Home reserves the spotlight until recent history settles and keeps known entries playable during refresh', () => {
+  for (const [width, scale] of [[390, 1], [768, 1.5]]) {
+    const {HomePane, MusicStartupSkeleton} = musicHomeFixture(width, scale);
     const played: string[] = [];
-    const track = { id: 'track', title: 'A song', artist: 'Artist' };
-    const props = { recentLoading: true, albumsLoading: true, loading: true, recentSongs: [track], tracks: [track],
-      albums: [{ id: 'album', title: 'An album', artist: 'Artist' }], onPlayRecentSong: (id: string) => played.push(id),
-      onPlayTrack: () => {}, onOpenAlbum: () => {} };
-    const loaded = HomePane(props);
-    assert.equal(findElement(loaded, node => node.type === 'LoadingRegion'), undefined);
-    const card = findElement(loaded, node => node.props.accessibilityLabel === 'Play A song, Artist');
-    card.props.onPress();
-    assert.deepEqual(played, ['track']);
-    const cardStyle = Object.assign({}, ...card.props.style);
-    assert.equal(cardStyle.width, 148);
-    for (const empty of [MusicStartupSkeleton(), HomePane({ ...props, recentSongs: [], albums: [], tracks: [] })]) {
-      const preview = findElement(empty, node => typeof node.type === 'function' && node.type.name === 'ShelfShapes');
-      const shapes = preview.type(preview.props);
-      const first = findElement(shapes, node => node.type === 'View' && Array.isArray(node.props.style)
-        && node.props.style.some((value: Record<string, number>) => value.minHeight === cardStyle.minHeight));
-      assert.ok(first);
-      assert.equal(Object.assign({}, ...first.props.style).width, cardStyle.width);
-      assert.equal(findElement(shapes, node => node.props.onPress), undefined);
-    }
-    const albumsArrivedFirst = HomePane({ ...props, recentSongs: [], albumsLoading: false });
-    assert.ok(findElement(albumsArrivedFirst, node => node.props.label === 'Loading music shelf'));
-    assert.equal(findElement(albumsArrivedFirst, node => node.props.accessibilityLabel === 'Open album An album'), undefined);
-    const withAlbum = HomePane({ ...props, recentSongs: [], recentLoading: false });
-    assert.ok(findElement(withAlbum, node => node.props.accessibilityLabel === 'Open album An album'));
-    assert.equal(findElement(withAlbum, node => node.type === 'LoadingRegion'), undefined);
+    const book = { id: 'book', mediaKind: 'audiobook', title: 'Morning Star' };
+    const song = { id: 'song', mediaKind: 'music', title: 'Tongue' };
+    const props = { recentLoading: true, albumsLoading: false, loading: false, tracks: [], albums: [{id:'album', title:'An album'}],
+      onOpenAlbum: () => {}, onPlayRecent: (item: {id:string}) => played.push(item.id) };
+    const pending = HomePane(props);
+    assert.ok(findElement(pending, n => n.props.label === 'Loading recently played'));
+    assert.ok(findElement(MusicStartupSkeleton(), n => n.props.label === 'Loading home'));
+    assert.ok(!findElement(pending, n => n.props.accessibilityLabel === 'Open album An album'));
+    const loaded = HomePane({...props, recentListens: [book, song]});
+    const hero = findElement(loaded, n => n.type === 'Spotlight');
+    assert.equal(hero.props.item, book); hero.props.onPlay();
+    findElement(loaded, n => n.type === 'MediaRow' && n.props.title === 'Tongue').props.onPress();
+    assert.deepEqual(played, ['book', 'song']);
+    const empty = HomePane({...props, recentLoading:false});
+    assert.ok(findElement(empty, n => n.props.accessibilityLabel === 'Open album An album'));
   }
 });
 
@@ -167,15 +144,37 @@ function playerFixture(fontScale = 1) {
   const colors = palettes.cyberpunk.colors;
   return load('./Player.tsx', {
     '../playback': {}, './SongRail': { SongRail: 'SongRail' }, '../cast/CastOutputButton': { CastOutputButton: 'CastOutputButton' },
-    react: { memo: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useState: (value: unknown) => [value, () => {}] },
-    'react-native': { Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale}), StyleSheet: { create: (value: unknown) => value }, View: 'View' },
+    react: { memo: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn, useState: (value: unknown) => [value, () => {}] },
+    'react-native': { Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale, height: 844}), StyleSheet: { create: (value: unknown) => value }, View: 'View' },
     '@react-native-community/slider': { __esModule: true, default: 'NativeSlider' },
     './theme': { useCadenceTheme: () => ({ colors, appearance: 'dark' }) },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView', SheetFlatList: 'FlatList' }, './glass': { glassMaterial: () => ({}) },
     './components': {durationLabel: String}, './Icons': {}, './Motion': {}, './PlaybackOptions': {},
-    '../playback/controls': {DEFAULT_CONTROLS: {skipForwardSeconds: 30, skipBackwardSeconds: 15}}, './Bookmarks': {}, './ListeningNotes': {}, './SourceFacts': {}, '../listening/book-timeline': {bookTimeline},
+    '../playback/controls': {DEFAULT_CONTROLS: {skipForwardSeconds: 30, skipBackwardSeconds: 15}}, './Bookmarks': {}, './ListeningNotes': {},
+    './SourceFacts': { usePlayerSource: () => ({}), SourceFacts: 'SourceFacts' }, './PlayerVisuals': { PlayerArtistCard: 'ArtistCard' },
+    './SavedPlaces': { SavedPlaces: 'SavedPlaces' }, '../listening/book-timeline': {bookTimeline},
   });
 }
+
+test('the player uses the editorial stage photo when a track has no verified artist portrait or biography', () => {
+  let lookup = false, opened = false;
+  const { PlayerArtistCard } = load('./PlayerVisuals.tsx', {
+    react: { memo: (fn: unknown) => fn, useEffect: (fn: () => void) => fn(), useState: () => [undefined, () => {}] },
+    'react-native': { View: 'View', Pressable: 'Button', Image: 'Image', useWindowDimensions: () => ({ fontScale: 1 }),
+      StyleSheet: { create: (value: unknown) => value } }, 'react-native-svg': {},
+    '../artwork/cache': { artworkScope: () => undefined },
+    '../metadata/native': { musicMetadataGeneration: () => 1, sharedArtistProfile: () => { lookup = true; } },
+    '../metadata/provider': {}, './ArtistProfile': { useProfileImage: () => ({}) },
+    './components': { Label: 'Label' }, './Icons': {}, './theme': {}, '../../assets/player-stage.jpg': 'stage-photo',
+  });
+  const tree = PlayerArtistCard({ artist: 'Artist', onOpen: () => { opened = true; } });
+  assert.equal(lookup, false);
+  assert.equal(findElement(tree, node => node.type === 'Image').props.source, 'stage-photo');
+  assert.ok(findElement(tree, node => node.props.children === 'Artist'));
+  assert.equal(findElement(tree, node => node.props.numberOfLines === 3), undefined);
+  findElement(tree, node => node.props.accessibilityLabel === 'Open artist profile for Artist').props.onPress();
+  assert.equal(opened, true);
+});
 
 test('the player keeps queue text inset and lets enlarged count labels stack inside the open-queue control', () => {
   for (const fontScale of [1, 1.6]) {
@@ -188,7 +187,7 @@ test('the player keeps queue text inset and lets enlarged count labels stack ins
     const [labels, arrow] = button.props.children;
     assert.ok(button.props.style.minHeight >= 48 && button.props.style.paddingVertical > 0);
     assert.equal(Object.assign({}, ...labels.props.style).flexDirection, fontScale === 1 ? 'row' : 'column');
-    assert.deepEqual(Array.from(labels.props.children, (child: Node) => child.props.children), ['Queue', 'Up next (1)']);
+    assert.deepEqual(Array.from(labels.props.children, (child: Node) => child.props.children), ['Up next', 1]);
     assert.equal(arrow.props.name, 'chevron');
     button.props.onPress();
     assert.equal(opened, true);
@@ -246,9 +245,12 @@ test('the book desk seeks embedded chapters in their own file and uses the full 
     snapshot: {status: 'playing', index: 0, positionSeconds: 5, durationSeconds: 30, queue: [{...second, mediaKind: 'audiobook'}]},
     book: {entry: second, parts: [second], allParts: [first, second], completeBook: true, collectionTitle: 'Miles'},
     bookmarks: {jump: async (part: string, position: number) => calls.push(part, position)},
+    savedPlaces: { places: [] },
   });
   const control = (label: string) => findElement(panel, node => node.props.accessibilityLabel === label);
   assert.equal(control('Book progress').props.accessibilityValue.now, 75);
+  assert.ok(findElement(panel, node => node.type === 'SavedPlaces'));
+  assert.equal(findElement(panel, node => node.type === 'ArtistCard'), undefined);
   assert.equal(control('Playback position').props.maximumValue, 10);
   control('Play chapter 3, Departure').props.onPress();
   await new Promise(resolve => setImmediate(resolve));

@@ -54,8 +54,9 @@ test('headless pause and seek advance the native write revision and still detect
 
   remote = { ...remote, revision:remote.revision + 1, positionMs:15000 };
   positionMs = 8000;
-  await assert.rejects(car.checkpointCarSpoken(), /on your phone when parked/);
-  assert.equal(paused, true);
-  assert.equal(anchor, null);
-  assert.equal(remote.positionMs, 15000);
+  await car.checkpointCarSpoken();
+  assert.equal(paused, false);
+  assert.equal(anchor?.baseRevision, remote.revision);
+  assert.equal(remote.positionMs, 8000);
+  assert.equal(journal.getSnapshot(entity)?.savedPlaces[0]?.point.positionMs, 15000);
 });

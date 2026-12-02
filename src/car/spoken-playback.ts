@@ -12,7 +12,6 @@ import { phoneProgress } from './phone-controls';
 import type { ListeningJournal } from '../listening/journal';
 import type { NativeProgressContext } from '../listening/native-checkpoint';
 
-export const conflictMessage = 'Review the saved listening position in Cadence on your phone when parked.';
 const always = () => true;
 let watched: { binding: string; stop: () => void } | undefined;
 
@@ -29,7 +28,7 @@ function followJournal(journal: ListeningJournal, context: NativeProgressContext
       watched = undefined;
       return;
     }
-    if (!view.conflict) setQueueSpokenContext(next);
+    setQueueSpokenContext(next);
   };
   watched = { binding: context.bindingId, stop: journal.subscribe(update) };
   update();
@@ -43,12 +42,7 @@ export async function checkpointCarSpoken(current = always) {
     followJournal(recovered.journal, recovered.checkpoint);
   }
   // Persisted native checkpoints also cover suspended JS, service restarts and OS seeks.
-  const state = await recovered.journal.flush(recovered.checkpoint.entity);
-  if (current() && state.conflict && matchesNativeQueue(recovered.checkpoint,playback.getSnapshot())) {
-    setQueueSpokenContext(null);
-    await playback.pause();
-    throw new Error(conflictMessage);
-  }
+  await recovered.journal.flush(recovered.checkpoint.entity);
 }
 
 export async function carSpoken(selection: SpokenSelection, current: () => boolean, resume: boolean, offline?: OfflineSpokenPlan) {
@@ -57,7 +51,7 @@ export async function carSpoken(selection: SpokenSelection, current: () => boole
   if (phone) {
     const retry = async (chosen: SpokenSelection) => carSpoken(chosen, always, true, offline);
     prepared = offline ? await phone.prepareOffline(offline,retry,selection) : await phone.prepare(selection);
-    if (!prepared) throw new Error(conflictMessage);
+    if (!prepared) return;
   } else {
     await checkpointCarSpoken(current);
     if (!current()) return;
@@ -66,7 +60,6 @@ export async function carSpoken(selection: SpokenSelection, current: () => boole
     else {
       const point = offline ? await journal.load(selection.entity) :
         await journal.refresh(selection.entity).catch(()=>journal.load(selection.entity!));
-      if (point.conflict) throw new Error(conflictMessage);
       if (offline && point.local.partId && point.local.partId !== offline.item.id && !point.local.completed) {
         throw new Error('Open this book on your phone when parked to choose a downloaded part.');
       }

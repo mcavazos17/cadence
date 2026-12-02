@@ -17,6 +17,9 @@ export interface QueueItem {
   catalogSource?: { trackId: string; assetId?: string };
   /** Protected same-server cover identity. Publisher URLs never enter the queue. */
   artworkRef?: { kind: 'tracks' | 'albums' | 'books' | 'podcast-feeds' | 'podcast-episodes'; id: string };
+  /** Opaque local download key, never a file or stream URL. */
+  downloadId?: string;
+  bookTiming?: { firstChapter: number; starts: readonly number[]; totalChapters: number; offset?: number; duration?: number };
   mediaKind: 'music' | 'podcast' | 'audiobook';
 }
 

@@ -24,14 +24,23 @@ Only an unsent forward checkpoint for the same part and playback session can be
 coalesced. A possibly sent operation is immutable and retries with the same
 operation ID and payload after a lost response or process restart.
 
-Each write carries the server revision and epoch it was based on. A newer GET
-does not rebase queued writes. A 409 retains the local alternate and the server
-point, then requires an explicit `resolveConflict` choice. Keeping the server
-position durably discards the alternate. Applying a selected local position
-creates a new operation against the reviewed server revision; another concurrent
-change can still conflict. Completion is explicit. Restart/reopen are explicit
-epoch transitions; progress is never marked complete merely because a player
-reaches the end.
+Each write carries the server revision and epoch it was based on. Reading a newer
+revision leaves queued requests intact. After a definite progress conflict, the
+journal compares the part, playback epoch, completion state and displayed second.
+Equivalent places accept the server checkpoint silently. A different position
+stays available in the player's **Saved places** sheet while the active session
+continues. The journal records that alternate and its replacement operations in
+one durable write. Replacements have new receipt identities and preserve queued
+seeks, restarts and completions in order. Each flush handles at most two
+conflicts before leaving the next retry to a later checkpoint.
+
+If the server has finished or restarted the title while an older player was
+offline, ordinary checkpoints from that lane keep its place locally. A new
+explicit play resumes that place against the latest server state. No passive
+checkpoint reopens the completed book. The journal keeps up to 32 alternate
+positions per title on this device. Switching to an alternate also saves the
+current position. Existing journals with a pending manual review migrate on
+first read, even offline.
 
 The adapter uses the existing Expo SecureStore module with a separate service
 name and device-only accessibility. The Android implementation's acknowledged
@@ -58,7 +67,7 @@ operation and imported sequence before HTTP. Repeated reads and process restart
 cannot duplicate the same checkpoint, and an older binding/lane cannot override
 an explicit new playback or completion. Previously attempted writes remain
 unchanged. A pure server GET never advances the native lane's revision; another
-device's newer point therefore produces the existing explicit conflict choice.
+device's newer point is reconciled only after the server rejects the old write.
 Selection suspends the previous recorder/context before fetching the new point.
 
 Startup calls `progress.recover(owns)` **before** `restoreQueueJournal(owns)` can
@@ -88,10 +97,9 @@ redownloading the completed file. Conflicting known provenance is rejected.
 
 `prepareOffline` loads the local journal without a remote GET, resumes a matching
 saved part, and binds the same native player. Choosing a different downloaded part
-starts that selected part at zero with a visible notice. A conflict choice that
-keeps a server position in an unavailable part preserves that point, keeps audio
-paused, and asks for that part to be downloaded; it does not silently seek the
-currently downloaded part or start remote playback. A single non-final downloaded
+starts that selected part at zero with a visible notice. Selecting an alternate
+in an unavailable part preserves playback and displays how to open that part
+online or download it. A single non-final downloaded
 part cannot mark the whole book complete.
 
 The checkpoint interval bounds ordinary process-loss exposure to roughly five

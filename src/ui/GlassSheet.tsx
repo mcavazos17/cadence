@@ -50,6 +50,7 @@ type SheetProps = React.PropsWithChildren<{
   dismissDisabled?: boolean;
   accessibilityLabel?: string;
   dark?: boolean;
+  fullScreen?: boolean;
 }>;
 
 export function GlassSheet({ visible = true, onBack, onDismiss, ...props }: SheetProps) {
@@ -63,7 +64,7 @@ export function GlassSheet({ visible = true, onBack, onDismiss, ...props }: Shee
   </Modal>;
 }
 
-function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLabel = 'Dismiss sheet', dark,
+function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLabel = 'Dismiss sheet', dark, fullScreen,
   closing }: SheetProps & { closing: SharedValue<boolean> }) {
   const theme = useCadenceTheme();
   const appearance = dark ? 'dark' : theme.appearance;
@@ -159,7 +160,7 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   });
   const scroll = useMemo(() => ({ pan, atTop }), [pan, atTop]);
   const dragStyle = useAnimatedStyle(() => ({ transform: [{ translateY: translation.get() }] }));
-  const nativeGlass = !solid && Platform.OS === 'ios' && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
+  const nativeGlass = !fullScreen && !solid && Platform.OS === 'ios' && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
   const close = () => { if (!dismissDisabled && !closing.get()) onRequestClose(); };
   const dismissLabel = /^(?:dismiss|close|cancel)\b/i.test(accessibilityLabel) ? accessibilityLabel : 'Dismiss ' + accessibilityLabel;
   return <GestureHandlerRootView style={styles.viewport} onLayout={e => setMeasuredHeight(e.nativeEvent.layout.height)}>
@@ -168,16 +169,17 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
     <GestureDetector gesture={pan}><Animated.View onLayout={e => actualHeight.set(e.nativeEvent.layout.height)} accessibilityViewIsModal onAccessibilityEscape={close}
       style={[styles.sheet, dragStyle, { maxHeight, marginBottom: offset, paddingLeft: insets.left, paddingRight: insets.right,
         paddingBottom: safeBottom, borderColor: glass.edge, borderTopColor: glass.highlight,
-        backgroundColor: nativeGlass ? 'transparent' : solid ? colors.surface : glass.sheet }]}>
+        backgroundColor: nativeGlass ? 'transparent' : solid ? colors.surface : glass.sheet },
+        fullScreen && { flex: 1, maxHeight: '100%', paddingTop: insets.top, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderWidth: 0, backgroundColor: colors.background }]}>
       {nativeGlass && <GlassView accessible={false} pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glass]}
         glassEffectStyle="regular" colorScheme={appearance} tintColor={colors.surface + '8C'} />}
-      <View style={styles.dragTarget}>
+      {!fullScreen && <View style={styles.dragTarget}>
         <Pressable accessibilityRole="button" accessibilityLabel={dismissLabel} disabled={dismissDisabled}
           accessibilityState={{ disabled: !!dismissDisabled }} onPress={close} style={styles.dragTarget}>
           <View style={[styles.grip, { backgroundColor: glass.handle }]} />
         </Pressable>
-      </View>
-      <SheetScrollContext.Provider value={scroll}><View style={styles.body}>{children}</View></SheetScrollContext.Provider>
+      </View>}
+      <SheetScrollContext.Provider value={scroll}><View style={[styles.body, fullScreen && { flex: 1 }]}>{children}</View></SheetScrollContext.Provider>
     </Animated.View></GestureDetector>
   </GestureHandlerRootView>;
 }

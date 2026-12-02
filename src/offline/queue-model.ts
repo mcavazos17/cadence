@@ -59,7 +59,9 @@ export async function restoreSavedQueue(saved: SavedQueue, controller: PlaybackC
   resolve: (reference: QueueReference) => Promise<MediaQueueItem>, stillCurrent: () => boolean): Promise<boolean> {
   const items: MediaQueueItem[] = [];
   for (const reference of saved.items) {
-    items.push(await resolve(reference));
+    const item = await resolve(reference);
+    // Legacy queue journals store the book identity separately from its track references.
+    items.push(saved.spoken?.entity.kind === 'books' ? { ...item, artworkRef: { kind: 'books', id: saved.spoken.entity.id } } : item);
     if (!stillCurrent() || controller.getSnapshot().queue.length) return false;
   }
   if (!stillCurrent() || controller.getSnapshot().queue.length) return false;

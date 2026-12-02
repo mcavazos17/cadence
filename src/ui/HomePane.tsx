@@ -1,12 +1,15 @@
-import React from 'react';
-import { ImageBackground, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { useState } from 'react';
+import { GlassSheet, SheetScrollView } from './GlassSheet';
+import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { PlaybackSnapshot, QueueItem } from '../contracts/playback';
 import type { Album } from '../session/catalog';
+import type { RecentListen } from '../listening/recent';
+import { ListenArtwork, MediaRow, ResumeSpotlight, mediaLabel, crate } from './ListeningShelf';
 import { rediscoveryTitle } from './spotify-history-label';
-import { ActionButton, Artwork, CollectionLink, Label, SectionHeading } from './components';
+import { ActionButton, Artwork, CollectionLink, Label, SectionHeading, Title } from './components';
 import { MotionPressable } from './Motion';
 import { SkeletonBlock, SkeletonGroup } from './LoadingSkeleton';
-import { Icon, type IconName } from './Icons';
+import { type IconName } from './Icons';
 import { useCadenceTheme } from './theme';
 
 export type LibraryKind = 'music' | 'books' | 'podcasts';
@@ -45,23 +48,18 @@ function ShelfShapes({ heading = false }: { heading?: boolean }) {
 /** Reserve the returning listener's Music layout while restoring the device session. */
 export function MusicStartupSkeleton() {
   return <View style={[styles.content, styles.startup]}>
-    <SkeletonGroup label="Loading music">
-      <SkeletonBlock style={[styles.mixImage, styles.mixShape]} />
-      <View style={[styles.liked, styles.likedShape]}>
-        <SkeletonBlock style={styles.heart} />
-        <View style={styles.copy}>
-          <SkeletonBlock style={styles.likedTitleShape} />
-          <SkeletonBlock style={styles.artistLine} />
-        </View>
-      </View>
+    <SkeletonGroup label="Loading home">
+      <Title style={styles.pageTitle}>Home</Title>
+      <SkeletonBlock style={styles.headingLine} />
+      <SkeletonBlock style={[styles.heroShape, { marginTop: 12 }]} />
       <View style={styles.section}><ShelfShapes heading /></View>
     </SkeletonGroup>
   </View>;
 }
 
-export function HomePane({ tracks, albums = [], recentSongs = [], onPlayRecentSong, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery }: {
-  recentLoading?: boolean; albumsLoading?: boolean;
-  recentSongs?: readonly QueueItem[]; onPlayRecentSong?: (id: string) => void;
+export function HomePane({ tracks, albums = [], recentListens = [], onPlayRecent, onShowRecent, onSaveTrack, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery }: {
+  onSaveTrack?: (id: string) => void; onShowRecent?: () => void; recentLoading?: boolean; albumsLoading?: boolean;
+  recentListens?: readonly RecentListen[]; onPlayRecent?: (item: RecentListen) => void;
   tracks: readonly QueueItem[]; albums?: readonly Album[]; loading: boolean; snapshot: PlaybackSnapshot;
   onLibrary: (kind: LibraryKind) => void; onPlayTrack: (id: string) => void;
   onOpenAlbum?: (album: Album) => void;
@@ -70,36 +68,38 @@ export function HomePane({ tracks, albums = [], recentSongs = [], onPlayRecentSo
   const { colors } = useCadenceTheme();
   const { fontScale } = useWindowDimensions();
   const shelfCard = [styles.shelfItem, { minHeight: cardHeight(fontScale) }];
+  const [menuKey, setMenuKey] = useState<string>();
+  const menuItem = recentListens.find(item => item.mediaKind + item.id === menuKey);
   const shelfAlbums = albums.slice(0, 8);
   // History owns this slot when present. During its first read, an album response may arrive first.
-  const waitingForHistory = recentLoading && !!onPlayRecentSong;
+  const waitingForHistory = recentLoading && !!onPlayRecent;
   const waitingForShelf = waitingForHistory || (albumsLoading && !!onOpenAlbum);
   const preview = tracks.slice(0, 8);
   const trackCards = (songs: readonly QueueItem[], play: (id: string) => void) => songs.map(item => <MotionPressable key={item.id} accessibilityRole="button" accessibilityLabel={`Play ${item.title}${item.artist ? `, ${item.artist}` : ''}`} onPress={() => play(item.id)} style={shelfCard}><Artwork size={artSize} title={item.title} uri={item.artworkUri} entityId={item.id} release={item.artist && item.albumTitle ? { artist: item.artist, title: item.albumTitle } : undefined} /><Label numberOfLines={2} style={styles.shelfTitle}>{item.title}</Label>{item.artist ? <Label numberOfLines={1} tone="secondary" style={styles.byline}>{item.artist}</Label> : null}</MotionPressable>);
   return <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-    {onDiscovery ? <MotionPressable accessibilityRole="button" accessibilityLabel="Open Monday Mix" onPress={onDiscovery}
-      style={[styles.mix, { borderColor: colors.border }]}>
-      <ImageBackground accessible={false} source={require('../../assets/monday-mix.jpg')} style={styles.mixImage} resizeMode="cover">
-        <View style={styles.mixShade}><Label style={styles.mixTitle}>Monday Mix</Label>
-          <Label style={styles.mixCaption}>A new mix from your listening each week</Label>
-          <View style={[styles.mixAction, { backgroundColor: colors.accent }]}>
-            <Icon name="music" size={17} color={colors.onAccent} /><Label style={{ color: colors.onAccent, fontWeight: '700' }}>Open mix</Label>
-          </View>
-        </View>
-      </ImageBackground>
-    </MotionPressable> : null}
-    {onRediscovery ? <CollectionLink icon="repeat" title={rediscoveryTitle} detail="A mix from your Spotify listening history" onPress={onRediscovery} /> : null}
-    {onLikedSongs ? <MotionPressable accessibilityRole="button" accessibilityLabel="Open Liked Songs from Spotify" onPress={onLikedSongs} style={[styles.liked, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <View style={[styles.heart, { backgroundColor: colors.soft }]}><Icon name="heart" color={colors.accent} size={27} /></View>
-      <View style={styles.copy}><Label style={styles.likedTitle}>Liked Songs</Label><Label style={styles.byline} tone="secondary">From Spotify</Label></View><Icon name="chevron" size={18} color={colors.secondary} />
-    </MotionPressable> : null}
-    {recentSongs.length > 0 && onPlayRecentSong ? <View style={styles.section}>
-      <SectionHeading title="Recently played" />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>{trackCards(recentSongs, onPlayRecentSong)}</ScrollView>
+    <Title style={styles.pageTitle}>Home</Title>
+    {recentListens.length > 0 && onPlayRecent ? <View>
+      <SectionHeading title="Recently played" action={recentListens.length > 3 ? 'See all' : undefined} onAction={onShowRecent} />
+      <ResumeSpotlight key={recentListens[0]!.mediaKind + recentListens[0]!.id} item={recentListens[0]!} onPlay={() => onPlayRecent(recentListens[0]!)} />
+      {recentListens.length > 1 && <View style={[styles.recentRows, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {recentListens.slice(1, 3).map(item => <MediaRow key={item.mediaKind + item.id} title={item.title}
+          subtitle={item.artist || mediaLabel[item.mediaKind]} detail={item.artist ? mediaLabel[item.mediaKind] : undefined}
+          showPlay onActions={() => setMenuKey(item.mediaKind + item.id)}
+          artwork={<ListenArtwork item={item} size={57} />} onPress={() => onPlayRecent(item)} />)}
+      </View>}
     </View> : !waitingForHistory && shelfAlbums.length > 0 && onOpenAlbum ? <View style={styles.section}>
       <SectionHeading title="Your albums" />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shelf}>{shelfAlbums.map(album => <MotionPressable key={album.id} accessibilityRole="button" accessibilityLabel={`Open album ${album.title}`} onPress={() => onOpenAlbum(album)} style={shelfCard}><Artwork size={artSize} title={album.title} entityId={album.id} kind="albums" release={album.artist ? { artist: album.artist, title: album.title } : undefined} /><Label numberOfLines={2} style={styles.shelfTitle}>{album.title}</Label><Label numberOfLines={1} tone="secondary" style={styles.byline}>{album.artist || `${album.trackCount} songs`}</Label></MotionPressable>)}</ScrollView>
-    </View> : waitingForShelf ? <SkeletonGroup label="Loading music shelf" style={styles.section}><ShelfShapes heading /></SkeletonGroup> : null}
+    </View> : waitingForShelf ? <SkeletonGroup label="Loading recently played"><SkeletonBlock style={styles.heroShape} /></SkeletonGroup> : null}
+    {(onDiscovery || onRediscovery || onLikedSongs) && <View style={styles.section}><SectionHeading title="Weekly mix" />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mixShelf}>
+        {[{ title: 'Monday Mix', cover: require('../../assets/weekly-session.jpg'), open: onDiscovery },
+          { title: rediscoveryTitle, cover: require('../../assets/rediscovery-coast.jpg'), open: onRediscovery },
+          { title: 'Liked Songs', cover: crate, open: onLikedSongs }].map(tile => tile.open && <MotionPressable
+          key={tile.title} accessibilityRole="button" accessibilityLabel={'Open ' + tile.title} onPress={tile.open} style={styles.mixTile}>
+          <Image source={tile.cover} style={styles.mixCover} /><Label numberOfLines={2} style={styles.shelfTitle}>{tile.title}</Label>
+        </MotionPressable>)}
+      </ScrollView></View>}
     <View style={[styles.libraryLink, { backgroundColor: colors.surface, borderColor: colors.border }]}><CollectionLink icon="library" title="Your library" detail="Albums, artists and songs" onPress={() => onLibrary('music')} /></View>
     <View style={styles.section}>
       <SectionHeading title="From your library" action="Browse" onAction={() => onLibrary('music')} />
@@ -108,26 +108,29 @@ export function HomePane({ tracks, albums = [], recentSongs = [], onPlayRecentSo
       </ScrollView> : loading ? <SkeletonGroup label="Loading library songs"><ShelfShapes /></SkeletonGroup> : <View style={styles.start}><Label tone="secondary">Find an album, settle into a book, or catch up with a podcast.</Label><ActionButton secondary label="Open your library" icon="library" onPress={() => onLibrary('music')} /></View>}
     </View>
     {onDownloads || onSaved ? <View style={styles.section}><SectionHeading title="Your collection" />{onSaved ? <CollectionLink icon="heart" title="Favorites & playlists" detail="Saved tracks and playlists" onPress={onSaved} /> : null}{onDownloads ? <CollectionLink icon="download" title="Downloads" detail="Saved audio, ready when you’re offline" onPress={onDownloads} /> : null}</View> : null}
+    <GlassSheet visible={!!menuItem} accessibilityLabel="Close recent item actions" onRequestClose={() => setMenuKey(undefined)}>
+      <SheetScrollView contentContainerStyle={styles.menu}>{menuItem && <>
+        <Title>{menuItem.title}</Title>
+        <ActionButton label={menuItem.mediaKind === 'music' ? 'Play' : 'Resume'} icon="play" onPress={() => { setMenuKey(undefined); onPlayRecent?.(menuItem); }} />
+        {menuItem.mediaKind === 'music' && onSaveTrack && <ActionButton label="Save to Favorites or a playlist" secondary icon="heart" onPress={() => { setMenuKey(undefined); onSaveTrack(menuItem.id); }} />}
+        <ActionButton secondary label={'Browse ' + {music:'music', audiobook:'audiobooks', podcast:'podcasts'}[menuItem.mediaKind]} icon="library"
+          onPress={() => { setMenuKey(undefined); onLibrary({music:'music', audiobook:'books', podcast:'podcasts'}[menuItem.mediaKind] as LibraryKind); }} />
+      </>}</SheetScrollView>
+    </GlassSheet>
   </ScrollView>;
 }
 
 const styles = StyleSheet.create({
+  menu: { padding: 22, gap: 14 },
   content: { paddingHorizontal: 18, paddingTop: 4, paddingBottom: 32 },
-  mix: { borderRadius: 17, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, backgroundColor: '#17132c' },
-  mixImage: { justifyContent: 'flex-end', minHeight: 212 },
-  mixShade: { flex: 1, justifyContent: 'flex-end', alignItems: 'flex-start', padding: 18, paddingTop: 68, backgroundColor: 'rgba(7,7,20,.24)' },
-  mixTitle: { color: '#fffaf0', fontSize: 37, lineHeight: 44, fontWeight: '800', letterSpacing: -1.3, textShadowColor: '#09091c', textShadowRadius: 5 },
-  mixCaption: { color: '#fffcf5', fontSize: 14, lineHeight: 21, marginTop: 3, textShadowColor: '#060515', textShadowRadius: 4 },
-  mixAction: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 8, marginTop: 13 },
-  liked: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderRadius: 13, padding: 9, paddingRight: 15, gap: 13, marginTop: 8 },
-  heart: { width: 54, height: 54, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
-  copy: { flex: 1, minWidth: 0 }, likedTitle: { fontSize: 17, lineHeight: 23, fontWeight: '700' },
+  pageTitle: { fontSize: 35, lineHeight: 43, fontWeight: '800', letterSpacing: -1, marginBottom: 12 },
+  recentRows: { marginTop: 10, borderRadius: 14, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth },
+  mixShelf: { gap: 9 }, mixTile: { width: 122 }, mixCover: { width: 122, height: 122, borderRadius: 9 },
+  heroShape: { minHeight: 176, borderRadius: 17 },
   section: { marginTop: 22 }, libraryLink: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 12, marginTop: 17, overflow: 'hidden' },
   byline: { fontSize: 13, lineHeight: 19, marginTop: 2 },
   shelf: { gap: shelfGap, paddingBottom: 4 }, shelfItem: { width: artSize }, shelfTitle: { fontSize: 15, lineHeight: 21, fontWeight: '600', marginTop: 10 }, start: { gap: 18 },
   startup: { flexShrink: 1, overflow: 'hidden' },
-  mixShape: { borderRadius: 17 }, likedShape: { borderColor: 'transparent' },
-  likedTitleShape: { height: 16, width: 92, borderRadius: 4 },
   shapeRow: { flexDirection: 'row', overflow: 'hidden' }, headingShape: { justifyContent: 'center', marginBottom: 12 },
   headingLine: { width: 118, height: 18, borderRadius: 4 },
   artShape: { width: artSize, height: artSize, borderRadius: 10 },

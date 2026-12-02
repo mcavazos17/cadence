@@ -6,7 +6,7 @@ import { resolveQueueReference, restoreQueueJournal } from '../offline/queue-res
 import { readQueueJournal } from '../offline/queue-journal';
 import { CarLibrary, type CarRow } from './library';
 import { carSpokenSelection } from './spoken-library';
-import { carSpoken, checkpointCarSpoken, conflictMessage } from './spoken-playback';
+import { carSpoken, checkpointCarSpoken } from './spoken-playback';
 import { phoneProgress } from './phone-controls';
 import { createCarArtwork } from './artwork-native';
 import { itemCovers } from './artwork';
@@ -32,9 +32,7 @@ function publish() {
   const s = playback.getSnapshot(), track = s.queue[s.index];
   if (track && track.mediaKind !== 'music' && s.status === 'playing' && !phoneProgress() && !syncing && Date.now()-lastCheckpoint>=15000) {
     lastCheckpoint=Date.now(); syncing=true;
-    void checkpointCarSpoken().catch(error=>{
-      if (error instanceof Error && error.message===conflictMessage) bridge.publish(JSON.stringify({status:'error',error:conflictMessage}));
-    }).finally(()=>{syncing=false;});
+    void checkpointCarSpoken().catch(()=>undefined).finally(()=>{syncing=false;});
   }
   const connected = bridge.publish(JSON.stringify(sessionSnapshot()));
   if (!connected) { unsubscribe?.(); unsubscribe = undefined; }

@@ -12,6 +12,8 @@ function sources(value) {
 }
 const bundled = sources(map);
 const required = [
+  'src/listening/recent.ts', 'src/listening/recent-native.ts', 'src/session/music-history.ts',
+  'src/ui/ListeningShelf.tsx', 'src/ui/MixedLibrary.tsx', 'src/ui/PlayerVisuals.tsx', 'src/ui/SavedPlaces.tsx',
   'src/ui/RediscoveryMix.tsx', 'src/ui/spotify-history-label.ts',
   'src/session/liked-review.ts', 'src/ui/SpotifyLikesReview.tsx', 'src/ui/SpotifyReviewMedia.tsx',
   'src/ui/SpotifyReviewPicker.tsx', 'src/ui/spotify-review-artwork.ts',

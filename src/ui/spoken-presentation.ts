@@ -1,5 +1,19 @@
 import { progressPoint, type ProgressEntity, type ProgressPoint } from '../listening/types';
 import type { SpokenEntry, SpokenScope } from '../session/spoken';
+import type { RecentListen } from '../listening/recent';
+
+/** Real listens take priority over legacy in-progress positions that carry no timestamps. */
+export function rankResumeBooks(catalog: readonly SpokenEntry[], listens: readonly RecentListen[], partial: boolean): SpokenEntry[] {
+  const byId = new Map(catalog.map(book => [book.id.toLowerCase(), book]));
+  const ordered: SpokenEntry[] = [];
+  for (const listen of listens) {
+    if (listen.progressKind !== 'books') continue;
+    const key = listen.id.toLowerCase(), book = byId.get(key);
+    if (book) { ordered.push(book); byId.delete(key); }
+    else if (partial) ordered.push({ kind: 'book', id: listen.id, title: listen.title, author: listen.artist });
+  }
+  return [...ordered, ...byId.values()];
+}
 
 export type SpokenFilter = 'all' | 'started' | 'finished';
 export const progressKey = (entity: ProgressEntity) => `${entity.kind}:${entity.id}`;
@@ -69,6 +83,9 @@ export class SpokenProgressReader {
   hasResult(entity: ProgressEntity) {
     const key = progressKey(entity);
     return !!this.state.points[key] || this.failures.has(key);
+  }
+  invalidate(entity: ProgressEntity) {
+    this.requested.delete(progressKey(entity));
   }
   clear(keepKnownPoints = false) {
     ++this.revision;

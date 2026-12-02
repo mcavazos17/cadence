@@ -116,7 +116,7 @@ test('lost response restarts with the identical operation, while later progress 
   assert.equal(journal.getSnapshot(entity)!.acknowledged.positionMs, 25);
 });
 
-test('newer remote progress never rebases pending work; conflict keeps the alternate until explicit choice', async () => {
+test('an external restart remains authoritative while an older lane keeps playing locally until explicitly resumed', async () => {
   const f = fixture(); const journal = f.create();
   await journal.record(entity, advance(20));
   const original = clone(journal.getSnapshot(entity)!.pending[0]!);
@@ -124,11 +124,13 @@ test('newer remote progress never rebases pending work; conflict keeps the alter
   await journal.refresh(entity);
   assert.equal(journal.getSnapshot(entity)!.pending[0]!.baseRevision, 0);
   await journal.flush(entity);
-  const conflict = journal.getSnapshot(entity)!;
-  assert.equal(conflict.status, 'conflict'); assert.deepEqual(conflict.pending[0], original);
-  assert.equal(conflict.local.positionMs, 20); assert.equal(conflict.acknowledged.positionMs, 90);
-  await assert.rejects(journal.record(entity, advance(30)), { code: 'conflict_requires_choice' });
-  await journal.resolveConflict(entity, { choice: 'apply-local', intent: { action: 'seek', partId: part, positionMs: 20 } });
+  const continued = journal.getSnapshot(entity)!;
+  assert.equal(continued.status, 'local'); assert.equal(continued.pending.length, 0);
+  assert.equal(continued.local.positionMs, 20); assert.equal(continued.savedPlaces[0]!.point.epoch, 2);
+  await journal.record(entity, advance(30)); await journal.flush(entity);
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.create().load(entity)).local.positionMs, 30);
+  await journal.bindNative(entity, [part], part, advance(30));
   const replacement = journal.getSnapshot(entity)!.pending[0]!;
   assert.notEqual(replacement.operationId, original.operationId);
   assert.equal(replacement.baseRevision, 7); assert.equal(replacement.epoch, 2);
@@ -136,15 +138,104 @@ test('newer remote progress never rebases pending work; conflict keeps the alter
   assert.equal(journal.getSnapshot(entity)!.acknowledged.revision, 8);
 });
 
-test('keeping the server point discards the alternate only after the explicit durable choice', async () => {
+test('equivalent checkpoints reconcile once with no extra POST or alternate, preserving later queued work', async () => {
   const f = fixture(); const journal = f.create();
   await journal.record(entity, advance(20));
   f.remote({ revision: 1, epoch: 0, partId: part, positionMs: 80, completed: false });
   await journal.flush(entity);
-  await journal.resolveConflict(entity, { choice: 'keep-remote' });
   assert.equal(journal.getSnapshot(entity)!.local.positionMs, 80);
   assert.equal(journal.getSnapshot(entity)!.pending.length, 0);
+  assert.deepEqual(journal.getSnapshot(entity)!.savedPlaces, []);
   await journal.flush(entity); assert.equal(f.requests.length, 1);
+  await journal.record(entity, advance(1100));
+  await journal.record(entity, { action: 'seek', partId: part, positionMs: 100 });
+  f.remote({ revision: 3, epoch: 0, partId: part, positionMs: 1500, completed: false });
+  const done = await journal.flush(entity);
+  assert.equal(done.local.positionMs, 100); assert.equal(done.local.revision, 4);
+  assert.deepEqual(done.savedPlaces, []);
+});
+
+test('a real divergence preserves the server place and commits a rewind with a fresh retryable operation', async () => {
+  const f = fixture(), journal = f.create();
+  await journal.record(entity, { action: 'seek', partId: part, positionMs: 11000 });
+  f.remote({ revision: 7, epoch: 0, partId: part, positionMs: 250000, completed: false });
+  const post = f.api.post;
+  let lost = true;
+  f.api.post = async (entity, write) => {
+    const result = await post(entity, write);
+    if (result.kind === 'accepted' && lost) { lost = false; throw Error('lost'); }
+    return result;
+  };
+  await journal.flush(entity);
+  const restored = await f.create().flush(entity);
+  assert.equal(restored.local.positionMs, 11000);
+  assert.equal(restored.status, 'synced');
+  assert.equal(restored.savedPlaces[0]!.point.positionMs, 250000);
+  assert.deepEqual(f.requests[1], f.requests[2]);
+  assert.notEqual(f.requests[0]!.operationId, f.requests[1]!.operationId);
+});
+test('a remote completion survives stale checkpoints and can be explicitly reopened after cold resume', async () => {
+  const f = fixture(), journal = f.create();
+  await journal.record(entity, advance(5000));
+  f.remote({ revision: 8, epoch: 0, partId: part, positionMs: 90000, completed: true });
+  const first = await journal.flush(entity);
+  assert.equal(first.local.completed, false);
+  assert.equal(first.protectedLocal, true);
+  assert.equal(first.pending.length, 0);
+  assert.equal(first.savedPlaces[0]!.point.completed, true);
+  assert.equal(first.acknowledged.completed, true);
+  await journal.record(entity, advance(6500));
+  const fresh = f.create();
+  const refreshed = await fresh.refresh(entity);
+  assert.equal(refreshed.local.positionMs, 6500);
+  assert.equal(refreshed.protectedLocal, true);
+  await fresh.bindNative(entity, [part], part, advance(6500));
+  const resumed = await fresh.flush(entity);
+  assert.deepEqual(f.requests.map(item => item.action), ['advance', 'reopen']);
+  assert.equal(resumed.local.epoch, 1); assert.equal(resumed.local.completed, false);
+  assert.equal(resumed.savedPlaces[0]!.point.completed, true);
+});
+test('repeated concurrent edits bound a flush and retain the last repair for the next retry', async () => {
+  const f = fixture(), journal = f.create();
+  const post = f.api.post;
+  let repeat = 0;
+  f.api.post = async (entity, write) => {
+    if (repeat++ < 2) f.remote({ revision: 3 + repeat, epoch: 0, partId: part, positionMs: 5000 * repeat, completed: false });
+    return post(entity, write);
+  };
+  await journal.record(entity, advance(80000));
+  const waiting = await journal.flush(entity);
+  assert.equal(f.requests.length, 2); assert.equal(waiting.pending.length, 1);
+  const fresh = await f.create().flush(entity);
+  assert.equal(fresh.status, 'synced'); assert.equal(fresh.local.positionMs, 80000);
+  assert.deepEqual(fresh.savedPlaces.map(place => place.point.positionMs), [10000, 5000]);
+});
+test('pending explicit restart followed by offline playback retains the epoch transition across a conflict', async () => {
+  const f = fixture(), journal = f.create();
+  f.remote({ revision: 4, epoch: 1, partId: part, positionMs: 50000, completed: false });
+  await journal.record(entity, { action: 'restart', partId: part, positionMs: 0 });
+  await journal.record(entity, advance(750));
+  const done = await journal.flush(entity);
+  assert.deepEqual(f.requests.map(write => write.action), ['restart', 'restart', 'advance']);
+  assert.equal(done.local.epoch, 2); assert.equal(done.local.positionMs, 750);
+  assert.equal(done.savedPlaces[0]!.point.epoch, 1);
+});
+test('an old stored conflict migrates on offline load, even when the first migration write fails', async () => {
+  const f = fixture(), journal = f.create();
+  await journal.record(entity, advance(45000));
+  const [key, raw] = [...f.values.entries()][0]!;
+  const state = JSON.parse(raw);
+  state.acknowledged = { revision: 3, epoch: 0, partId: part, positionMs: 80000, completed: false };
+  state.conflict = { current: state.acknowledged, operationId: state.pending[0].write.operationId };
+  state.pending[0].attempted = true;
+  f.values.set(key, JSON.stringify(state)); f.failStorage(true);
+  await assert.rejects(f.create().load(entity), { code: 'storage' });
+  f.failStorage(false);
+  const migrated = await f.create().load(entity);
+  assert.equal(migrated.local.positionMs, 45000); assert.equal(migrated.savedPlaces[0]!.point.positionMs, 80000);
+  assert.equal(migrated.pending[0]!.baseRevision, 3);
+  assert.deepEqual((await f.create().load(entity)).savedPlaces, migrated.savedPlaces);
+  assert.equal(f.requests.length, 0);
 });
 
 test('failed acknowledgment persistence retries the same receipt after process recreation', async () => {
@@ -251,12 +342,12 @@ test('a native checkpoint never adopts a newer remote revision, including a GET 
   await journal.importNativeCheckpoint(captured(context, 40000));
   assert.equal(journal.getSnapshot(entity)!.pending[0]!.baseRevision, 1);
   await journal.flush(entity);
-  assert.equal(journal.getSnapshot(entity)!.status, 'conflict');
+  assert.equal(journal.getSnapshot(entity)!.status, 'local');
   assert.equal(journal.getSnapshot(entity)!.local.positionMs, 40000);
-  assert.equal(journal.getSnapshot(entity)!.conflict!.current.positionMs, 90000);
-  await journal.resolveConflict(entity, { choice: 'keep-remote' });
+  assert.equal(journal.getSnapshot(entity)!.savedPlaces[0]!.point.positionMs, 90000);
   await journal.importNativeCheckpoint(captured(context, 45000, 2));
-  assert.equal(journal.getSnapshot(entity)!.local.positionMs, 90000);
+  assert.equal(journal.getSnapshot(entity)!.local.positionMs, 45000);
+  assert.equal(journal.getSnapshot(entity)!.acknowledged.positionMs, 90000);
   assert.equal(journal.getSnapshot(entity)!.pending.length, 0);
 });
 test('a pure remote refresh cannot reanchor a still-active native lane or its following JS checkpoint', async () => {
@@ -271,9 +362,9 @@ test('a pure remote refresh cannot reanchor a still-active native lane or its fo
   assert.equal(journal.getSnapshot(entity)!.pending[0]!.baseRevision, 1);
   assert.equal(journal.getSnapshot(entity)!.pending[0]!.epoch, 0);
   await journal.flush(entity);
-  assert.equal(journal.getSnapshot(entity)!.status, 'conflict');
+  assert.equal(journal.getSnapshot(entity)!.status, 'local');
   assert.equal(journal.getSnapshot(entity)!.local.positionMs, 30000);
-  assert.equal(journal.getSnapshot(entity)!.conflict!.current.positionMs, 90000);
+  assert.equal(journal.getSnapshot(entity)!.savedPlaces[0]!.point.positionMs, 90000);
 });
 test('native import leaves an attempted lost-response payload immutable and preserves its receipt order', async () => {
   const f = fixture(); const { journal } = await bound(f);

@@ -26,10 +26,15 @@ export class MusicHistoryRecorder {
 
 /** The history API orders activations newest first. Bound the work even when
  * many previously played tracks have since left the server. */
-export async function recentPlayableMusic(readHistory: () => Promise<MusicHistory>, readTrack: (id: string) => Promise<unknown>, current: () => boolean): Promise<QueueItem[]> {
+export async function recentPlayableMusic(readHistory: () => Promise<MusicHistory>, readTrack: (id: string) => Promise<unknown>, current: () => boolean): Promise<(QueueItem & { playedAt: number })[]> {
   const history = await readHistory();
-  const candidates = [...new Set(history.items.map(entry => entry.trackId.toLowerCase()))].slice(0, 12);
-  const items: QueueItem[] = [];
+  const plays = new Map<string, number>();
+  for (const entry of history.items) {
+    const id = entry.trackId.toLowerCase();
+    if (!plays.has(id)) plays.set(id, Date.parse(entry.playedUtc));
+  }
+  const candidates = [...plays.keys()].slice(0, 12);
+  const items: (QueueItem & { playedAt: number })[] = [];
   let cursor = 0;
   while (current() && cursor < candidates.length && items.length < 4) {
     const batch = candidates.slice(cursor, cursor + 4 - items.length);
@@ -38,7 +43,7 @@ export async function recentPlayableMusic(readHistory: () => Promise<MusicHistor
       try {
         const raw = await readTrack(id);
         const track = parseCatalogPage({ items: [raw], total: 1 }, { kind: 'tracks', query: '' }).items[0];
-        if (track?.kind === 'track' && track.available && track.id.toLowerCase() === id) return trackItem(track);
+        if (track?.kind === 'track' && track.available && track.id.toLowerCase() === id) return { ...trackItem(track), playedAt: plays.get(id)! };
       } catch { /* A removed track does not prevent listening to the others. */ }
       return undefined;
     }));

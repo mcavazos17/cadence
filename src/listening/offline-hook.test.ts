@@ -83,27 +83,40 @@ test('actual progress hook keeps legacy unlinked books playable with a visible p
   assert.match(f.render().presentation.message!, /listening position is not linked/);
   assert.equal(f.contexts.some(value => value !== null), false);
 });
-test('actual offline conflict choice keeps another-part server progress without overwriting or remote playback', async () => {
+test('offline playback continues locally; trying an alternate in an unavailable part leaves playback intact', async () => {
   const f = fixture();
   await f.journal.record(entity, { action: 'seek', partId: part, positionMs: 23000 });
   f.remote({ revision: 5, epoch: 0, partId: last, positionMs: 5000, completed: false }); await f.journal.flush(entity);
-  const prepared = await f.render().prepareOffline(plan(), f.retry);
-  assert.equal(prepared, undefined);
-  await f.render().presentation.conflict!.useRemote();
+  const selected = plan();
+  const prepared = await f.render().prepareOffline(selected, f.retry);
+  assert.equal(prepared!.selection.startSeconds, 23);
+  f.snapshot.queue = [selected.item]; f.snapshot.positionSeconds = 23; f.snapshot.status = 'playing';
+  await f.render().activate(prepared!);
+  const history = f.render().presentation.savedPlaces!;
+  assert.equal(history.alternatives.length, 1);
+  await assert.rejects(history.alternatives[0]!.restore(), /download the other part/);
   assert.equal(f.retried.length, 0);
-  assert.equal(f.journal.getSnapshot(entity)!.local.partId, last);
-  assert.match(f.render().presentation.message!, /Download that part/);
+  assert.equal(f.journal.getSnapshot(entity)!.local.partId, part);
+  assert.equal(f.snapshot.status, 'playing');
 });
-test('a book resume conflict remains visible when a previous music queue is paused', async () => {
+test('a book can resume while the previous song is paused; optional place switching remembers this phone', async () => {
   const f = fixture(true);
   f.snapshot.queue = [{ id: 'song', title: 'Previous song', mediaKind: 'music' }];
   f.snapshot.status = 'paused';
   await f.journal.record(entity, { action: 'seek', partId: part, positionMs: 23000 });
   f.remote({ revision: 2, epoch: 0, partId: part, positionMs: 5000, completed: false });
   await f.journal.flush(entity);
-  assert.equal(await f.render().prepare(plan().selection!), undefined);
-  f.render();
-  assert.ok(f.render().presentation.conflict?.useRemote);
+  const selected = plan();
+  assert.equal((await f.render().prepare(selected.selection!))?.selection.startSeconds, 23);
+  const offline = await f.render().prepareOffline(selected, f.retry);
+  f.snapshot.queue = [selected.item]; f.snapshot.positionSeconds = 24;
+  await f.render().activate(offline!);
+  const places = f.render().presentation.savedPlaces!;
+  assert.equal(places.alternatives[0]!.source, 'Server');
+  await places.alternatives[0]!.restore();
+  assert.equal(f.retried[0]?.startSeconds, 5);
+  assert.equal(f.retried[0]?.resume, false);
+  assert.equal(f.journal.getSnapshot(entity)?.savedPlaces.some(place => place.source === 'device' && place.point.positionMs === 24000), true);
 });
 test('actual mark-complete and bookmark callbacks bound decoder EOF to the correct catalog part', async () => {
   const f = fixture(), selected = plan();

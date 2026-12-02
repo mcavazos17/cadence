@@ -5,6 +5,8 @@ import type { MediaQueueItem, QueueItem } from '../contracts/playback';
 import { downloads } from './native';
 import { readQueueJournal, setQueueSpokenContext } from './queue-journal';
 import { restoreSavedQueue, type QueueReference } from './queue-model';
+import { parseSpoken, spokenPath } from '../session/spoken';
+import { bookTimings } from '../listening/book-timeline';
 
 function metadata(raw: unknown, expectedId: string, reference: QueueReference): QueueItem {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SessionError('invalid_response');
@@ -41,7 +43,21 @@ export async function resolveQueueReference(reference: QueueReference): Promise<
 export async function restoreQueueJournal(stillCurrent: () => boolean): Promise<boolean> {
   const saved = await readQueueJournal();
   if (!saved || !stillCurrent() || playback.getSnapshot().queue.length) return false;
-  const restored = await restoreSavedQueue(saved, playback, resolveQueueReference, stillCurrent);
+  const book = saved.spoken?.entity;
+  const scope = book?.kind === 'books' && saved.items.some(item => item.kind === 'track') ? { kind:'book' as const, id:book.id } : undefined;
+  // Restored track tags describe physical files, which can be named for an entire series.
+  // Recover the book's own title and embedded chapters once alongside the first track lookup.
+  const bookDetails = scope && session.requestCatalog(spokenPath(scope)).then(raw => {
+    const page = parseSpoken(raw, scope), entry = page.items[0];
+    if (!entry) return;
+    const timings = bookTimings({ entry, allParts:page.items, completeBook:true, startSeconds:0, collectionTitle:page.title ?? entry.title, mediaKind:'audiobook' });
+    return { page, timings };
+  }).catch(() => undefined);
+  const restored = await restoreSavedQueue(saved, playback, async reference => {
+    const [item, details] = await Promise.all([resolveQueueReference(reference), bookDetails]);
+    const timing = details?.timings.get(item.id);
+    return timing && details ? { ...item, bookTiming:timing, albumTitle:details.page.title || item.albumTitle, artist:details.page.author || item.artist } : item;
+  }, stillCurrent);
   if (restored && saved.spoken && stillCurrent()) setQueueSpokenContext(saved.spoken, saved.spoken.sequence);
   return restored;
 }

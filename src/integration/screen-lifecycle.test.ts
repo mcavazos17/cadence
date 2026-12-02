@@ -7,6 +7,7 @@ import { SessionClient, SessionError, trackItem, type SavedSession, type TokenEn
 import type { ProofScreenProps } from '../ui/ProofScreen';
 import type { MediaQueueItem, PlaybackSnapshot } from '../contracts/playback';
 import { CatalogPager, parseCatalogPage, musicCreditDestination } from '../session/catalog';
+import { mergeRecentListens, resumeRecentSpoken } from '../listening/recent';
 import { MusicHistoryRecorder, recentPlayableMusic } from '../session/music-history';
 import { OfflineRequestGate, parseOfflineRequest } from '../listening/offline-request';
 import { OfflineSpokenError, type OfflineSpokenPlan } from '../listening/offline-spoken';
@@ -66,6 +67,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
       if (!(index in slots)) slots[index] = { current: initial };
       return slots[index] as { current: T };
     },
+    useMemo<T>(read: () => T) { return read(); },
     useCallback<T>(callback: T, dependencies: unknown[]) {
       const index = hookIndex++;
       const previous = slots[index] as { callback: T; dependencies: unknown[] } | undefined;
@@ -136,6 +138,9 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     '../src/offline/model': { DownloadError },
     '../src/listening/offline-request': { OfflineRequestGate, parseOfflineRequest },
     '../src/listening/offline-spoken': { OfflineSpokenError },
+    '../src/listening/recent-native': { useRecentListens: () => [], clearRecentListens: async () => {} },
+    '../src/listening/native': { readShelfProgress: session.getProgress.bind(session) },
+    '../src/listening/recent': { mergeRecentListens, resumeRecentSpoken },
     '../src/session/music-history': { MusicHistoryRecorder, recentPlayableMusic },
     // This fixture exercises routes without listening-progress advertised. The
     // journal/recorder/resume behavior is covered by its separate focused tests.
@@ -502,11 +507,26 @@ test('recent history plays the selected recording outside the catalog page and f
   await f.start(); await f.enroll(originA); await f.settle();
   await f.render().onDisconnect();
   await f.enroll(originB); await f.settle();
-  assert.equal(f.render().catalog.recentSongs?.[0]?.title, 'History only');
+  assert.equal(f.render().catalog.recentListens?.[0]?.title, 'History only');
   assert.notEqual(f.render().catalog.homeSongs?.[0]?.id, idA);
   stale.resolve(json(historyPage(idB))); await f.settle();
-  assert.equal(f.render().catalog.recentSongs?.[0]?.id, idA);
-  await f.render().catalog.onPlayRecentSong!(idA);
+  assert.equal(f.render().catalog.recentListens?.[0]?.id, idA);
+  await f.render().catalog.onPlayRecent!(f.render().catalog.recentListens![0]!);
   assert.equal(f.playbackCalls.queues.at(-1)?.[0]?.source.uri, originB + '/api/mobile/v1/tracks/' + idA + '/stream');
   assert.equal(f.playbackCalls.plays, 1);
+});
+
+test('a slow recent book lookup cannot replace the song selected afterward', async () => {
+  const f = harness(['device-sessions', 'spoken-collections']);
+  await f.enroll(originA);
+  const started = deferred<void>(), detail = deferred<Response>();
+  f.handlers.set('/spoken/books/' + idB, () => { started.resolve(); return detail.promise; });
+  const opening = f.render().catalog.onPlayRecent!({ id: idB, title: 'Morning Star', mediaKind: 'audiobook',
+    partId: idB, playedAt: 123, positionSeconds: 139, progressKind: 'books' });
+  await started.promise;
+  await f.render().onPlayTrack(idA);
+  detail.resolve(json({ id: idB, kind: 'books', title: 'Morning Star', parts: [{ assetId: idB, trackId: idB, title: 'Part one', chapters: [] }] }));
+  await opening;
+  assert.equal(f.playbackCalls.queues.length, 1);
+  assert.equal(f.playbackCalls.queues[0]?.[0]?.id, idA);
 });

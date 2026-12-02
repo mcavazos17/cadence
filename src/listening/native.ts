@@ -1,9 +1,10 @@
 import { uuid } from 'expo';
 import * as SecureStore from 'expo-secure-store';
 import { session } from '../session/native';
+import { SessionError } from '../session/client';
 import { ListeningError, ListeningJournal } from './journal';
 import { readQueueScope } from '../offline/queue-journal';
-import type { ListeningScope } from './types';
+import type { ListeningScope, ProgressEntity } from './types';
 
 const options: SecureStore.SecureStoreOptions = {
   keychainService: 'com.cadence.mobile.listening.v1',
@@ -32,4 +33,20 @@ export async function getListeningJournal(): Promise<ListeningJournal | undefine
   }, () => uuid.v4());
   active = { identity, journal };
   return journal;
+}
+
+/** Read-only shelf projection. Opening the list never mutates or rebases a progress lane. */
+export async function readShelfProgress(entity: ProgressEntity) {
+  const journal = await getListeningJournal();
+  if (!journal) return session.getProgress(entity);
+  const view = await journal.load(entity);
+  if (view.pending.length || view.protectedLocal || !session.isConnected) return view.local;
+  try {
+    const remote = await session.getProgress(entity);
+    const latest = journal.getSnapshot(entity);
+    return latest && (latest.pending.length || latest.protectedLocal || latest.local.revision > remote.revision) ? latest.local : remote;
+  } catch (error) {
+    if (error instanceof SessionError && error.code === 'network' && scopeKey(await readQueueScope()) === scopeKey(journal.scope) && view.local.revision) return view.local;
+    throw error;
+  }
 }

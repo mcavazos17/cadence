@@ -16,3 +16,21 @@ export function bookTimeline(book: SpokenSelection | undefined) {
   }
   return { chapters, offsets, hasChapterMarks: parts.some(part => !!part.chapters?.length), duration: book?.completeBook ? elapsed : undefined };
 }
+
+/** Map each physical file to its position in the full chapter and time line. */
+export function bookTimings(book: SpokenSelection) {
+  const result = new Map<string, NonNullable<import('../contracts/playback').QueueItem['bookTiming']>>();
+  if (book.mediaKind !== 'audiobook' || !book.completeBook) return result;
+  const { chapters, offsets, duration } = bookTimeline(book);
+  const starts = new Map<string, number[]>();
+  chapters.forEach((chapter, index) => {
+    let marks = starts.get(chapter.partId);
+    if (!marks) {
+      marks = []; starts.set(chapter.partId, marks);
+      result.set(chapter.partId, { firstChapter: index + 1, starts: marks, totalChapters: chapters.length,
+        offset: offsets.get(chapter.partId), duration });
+    }
+    marks.push(chapter.start);
+  });
+  return result;
+}

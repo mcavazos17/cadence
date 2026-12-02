@@ -1,4 +1,5 @@
 import type { MediaQueueItem, QueueItem } from '../contracts/playback';
+import { bookTimings } from '../listening/book-timeline';
 import type { NativeSessionAuthority } from './authority';
 import { youtubeVideoId } from '../music-requests/youtube';
 import { recordingReviews, RECORDING_REVIEW_CAPABILITY, RECORDING_REVIEW_PATH } from './liked-review';
@@ -549,11 +550,12 @@ export class SessionClient {
     };
     check();
     const items: MediaQueueItem[] = [];
+    const timings = bookTimings(selection);
     // Modern detail supplies every mapping in one catalog snapshot. Prior servers resolve four at a time.
     for (let offset = 0; offset < parts.length; offset += 4) {
       const batch = await Promise.all(parts.slice(offset, offset + 4).map(part => {
         const item: QueueItem = { id: part.id, title: part.title, artist: part.author || selection.collectionAuthor,
-          albumTitle: collectionTitle, durationSeconds: part.durationSeconds, mediaKind,
+          albumTitle: collectionTitle, durationSeconds: part.durationSeconds, mediaKind, bookTiming: timings.get(part.id),
           ...(mediaKind === 'audiobook' && selection.entity?.kind === 'books' && idPattern.test(selection.entity.id)
             ? { artworkRef: { kind: 'books', id: selection.entity.id } as const } : {}) };
         if (part.kind === 'episode') return this.queuePodcastEpisode(item);

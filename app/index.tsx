@@ -2,7 +2,7 @@ import { DownloadsScreen } from './downloads';
 import { DiscoveryPane } from './discovery';
 import { SavedPane } from './saved';
 import { useAppearancePreference } from '../src/ui/AppearancePreferences';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { downloads } from '../src/offline/native';
 import { playback, usePlayback } from '../src/playback';
@@ -18,6 +18,9 @@ import { attachPhoneProgress } from '../src/car/phone-controls';
 import { clearArtwork } from '../src/artwork/cache';
 import { clearMusicMetadata } from '../src/metadata/native';
 import { uuid } from 'expo';
+import { readShelfProgress as readProgress } from '../src/listening/native';
+import { useRecentListens, clearRecentListens } from '../src/listening/recent-native';
+import { mergeRecentListens, resumeRecentSpoken, type RecentListen } from '../src/listening/recent';
 import { MusicHistoryRecorder, recentPlayableMusic } from '../src/session/music-history';
 import { requestLibraryPage, clearLibraryCache } from '../src/library/native';
 import { resolveQueueReference, restoreQueueJournal } from '../src/offline/queue-restore';
@@ -30,7 +33,7 @@ import { DownloadError } from '../src/offline/model';
 import { PlaybackCommandError } from '../src/playback/controller';
 
 
-const readProgress = session.getProgress.bind(session);
+
 const resolveCoverTrack = session.trackForAsset.bind(session);
 const requestApi = {
   options: session.musicRequestOptions.bind(session),
@@ -109,7 +112,10 @@ export default function Cadence() {
       });
     return () => { active = false; };
   }, [scopeKey, hasHistory, shelfRevision, recentRevision]);
-  const recentSongs = hasHistory && recentShelf?.scope === scopeKey ? recentShelf.items : [];
+  const recentSongs = useMemo(() => hasHistory && recentShelf?.scope === scopeKey ? recentShelf.items : [], [hasHistory, recentShelf, scopeKey]);
+  const offline = connection.phase === 'error' || connection.phase === 'disconnected';
+  const localListens = useRecentListens(scopeKey, connection.phase);
+  const recentListens = useMemo(() => mergeRecentListens(localListens, recentSongs), [localListens, recentSongs]);
   const [history] = useState(() => new MusicHistoryRecorder(() => uuid.v4(), async (eventId, trackId) => {
     const requestGeneration = generation.current;
     await session.recordMusic(eventId, trackId);
@@ -158,7 +164,7 @@ export default function Cadence() {
         await playback.stop();
         if (requestGeneration !== generation.current) return;
         pager.clear();
-        try { clearMusicMetadata(); } finally { await session.logout(failure.code !== 'identity_changed'); }
+        try { clearMusicMetadata(); await clearRecentListens(); } finally { await session.logout(failure.code !== 'identity_changed'); }
         if (requestGeneration !== generation.current) return;
         setConnection({ phase: 'error', message: failure.message });
       } else if (checkServer) setConnection(previous => ({ ...previous, message: 'Could not refresh your server. Try again when the connection is available.' }));
@@ -238,7 +244,7 @@ export default function Cadence() {
         await load(); return;
       }
       // A cold offline restore may retain native scope before JS has a connected session.
-      if (replaceAccount) { await progress.clear(); await playback.stop(); await clearQueueJournal(); await clearPlaybackPreferences(); await downloads.clear(); await clearArtwork(); clearMusicMetadata(); await clearLibraryCache(); await session.logout(); }
+      if (replaceAccount) { await progress.clear(); await playback.stop(); await clearQueueJournal(); await clearRecentListens(); await clearPlaybackPreferences(); await downloads.clear(); await clearArtwork(); clearMusicMetadata(); await clearLibraryCache(); await session.logout(); }
       const server = await session.connect(url);
       if (requestGeneration !== generation.current) return;
       setConnection({ phase: 'approval', serverUrl: session.serverOrigin, serverLabel: server.name });
@@ -272,7 +278,7 @@ export default function Cadence() {
       await progress.clear();
       await playback.stop();
       if (requestGeneration !== generation.current) return;
-      await clearQueueJournal();
+      await clearQueueJournal(); await clearRecentListens();
       await clearPlaybackPreferences();
       await downloads.clear();
       await clearArtwork(); clearMusicMetadata();
@@ -333,7 +339,7 @@ export default function Cadence() {
       if (requestGeneration === generation.current && failure instanceof SessionError && ['approval_required', 'access_denied', 'identity_changed'].includes(failure.code)) {
         await playback.stop();
         if (requestGeneration === generation.current) {
-          pager.clear(); try { clearMusicMetadata(); } finally { await session.logout(failure.code !== 'identity_changed'); }
+          pager.clear(); try { clearMusicMetadata(); await clearRecentListens(); } finally { await session.logout(failure.code !== 'identity_changed'); }
           if (requestGeneration === generation.current) setConnection({ phase: 'error', message: failure.message });
         }
       }
@@ -420,6 +426,44 @@ export default function Cadence() {
     } finally { if (operation.current === id) operation.current = undefined; }
   }
 
+  async function playRecent(item: RecentListen) {
+    const revision = generation.current;
+    async function playDownload() {
+      if (!item.downloadId || revision !== generation.current) throw new Error('Download unavailable');
+      if (item.mediaKind !== 'music') return playOffline(item.downloadId);
+      if (operation.current !== undefined) return;
+      const id = ++operationSequence.current;
+      operation.current = id;
+      const owns = () => revision === generation.current && operation.current === id;
+      try {
+        const audio = await downloads.resolve(item.downloadId);
+        if (!owns()) return;
+        await progress.clear();
+        if (!owns()) return;
+        await playback.setQueue([audio]);
+        if (owns()) await playback.play();
+      } finally { if (operation.current === id) operation.current = undefined; }
+    }
+    if (item.downloadId && (offline || !session.isConnected || !item.progressKind && item.mediaKind !== 'music')) return playDownload();
+    // A slower detail lookup must not take playback back from a later selection.
+    const requested = ++operationSequence.current;
+    try {
+      if (item.mediaKind === 'music') await playTrack(item.id, [item], { continueSingle: true });
+      else {
+        let selection: SpokenSelection;
+        try { selection = await resumeRecentSpoken(item, requestSpoken); }
+        catch (error) {
+          if (revision !== generation.current || requested !== operationSequence.current) return;
+          throw error;
+        }
+        if (revision === generation.current && requested === operationSequence.current) await playSpoken(selection);
+      }
+    } catch (error) {
+      if (!item.downloadId || !(error instanceof SessionError && error.code === 'network')) throw error;
+      await playDownload();
+    }
+  }
+
   const refreshAfterReview = useCallback(() => {
     setShelfRevision(value => value + 1);
     void load();
@@ -429,10 +473,9 @@ export default function Cadence() {
     if (page === 'saved') return <SavedPane embedded target={trackId} onBack={close} onImports={() => open('imports')} />;
     return <DiscoveryPane key={page} view={page} embedded onBack={close} onImported={refreshAfterReview} />;
   }} onDiscoverPodcasts={() => router.push('/discover-podcasts')} connection={connection} catalog={{ tracks,
-    recentSongs, recentLoading: !!scopeKey && hasHistory && recentShelf?.scope !== scopeKey,
+    recentListens, onPlayRecent: playRecent, recentLoading: !!scopeKey && hasHistory && recentShelf?.scope !== scopeKey,
     albumsLoading: !!scopeKey && albumShelf?.scope !== scopeKey,
     homeLoading: !!scopeKey && songShelf?.scope !== scopeKey && catalog.scope.kind === 'tracks' && !catalog.scope.query && !catalog.error,
-    onPlayRecentSong: id => playTrack(id, recentSongs, { continueSingle: true }),
     homeSongs, onPlayHomeSong: id => playTrack(id, homeSongs, { continueSingle: true }), albums: albumShelf?.scope === scopeKey ? albumShelf.albums : [], loading: catalog.loading, loadingMore: catalog.loadingMore,
     hasMore: !!catalog.nextCursor, error: catalog.error }} browser={{ snapshot: catalog, title: trail[trail.length - 1]!.title,
     artistShelf: artistShelf && artistShelf.scope === scopeKey && artistShelf.artistId === artistId ? artistShelf : undefined,
@@ -458,9 +501,9 @@ export default function Cadence() {
       if (revision !== generation.current) throw new Error('Your server connection changed.');
       await browse(destination.scope, destination.title);
     } : undefined}
-    spoken={{ capabilities: session.capabilities, request: requestSpoken, play: playSpoken, resolveCoverTrack,
+    spoken={{ recentListens: localListens, offline, playRecent, capabilities: session.capabilities, request: requestSpoken, play: playSpoken, resolveCoverTrack,
       bookRequests: scopeKey && session.capabilities.includes('music-requests') ? { scope: scopeKey, api: session.audiobookRequests } : undefined,
-      readProgress: session.capabilities.includes('listening-progress') ? readProgress : undefined,
+      readProgress: session.capabilities.includes('listening-progress') || (offline && localListens.length > 0) ? readProgress : undefined,
       openDownloads: () => router.push('/downloads'), download: downloads.available && session.capabilities.includes('managed-downloads') ? async (entry, mediaKind, collectionTitle, spoken) => {
         if (entry.kind === 'episode') await downloads.enqueueEpisode({ id: entry.id, title: entry.title, showTitle: collectionTitle, durationSeconds: entry.durationSeconds });
         else if (entry.kind === 'part') await downloads.enqueueAsset({ id: entry.id, title: entry.title, author: entry.author, durationSeconds: entry.durationSeconds, mediaKind, collectionTitle, spoken });

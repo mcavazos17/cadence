@@ -24,15 +24,22 @@ export interface PreparedSpoken { selection: SpokenSelection; journal?: Listenin
 export interface ListeningPresentation {
   book?: SpokenSelection;
   message?: string;
-  conflict?: { local: string; remote: string; keepLocal: () => Promise<void>; useRemote: () => Promise<void> };
+  savedPlaces?: SavedPlacesContext;
   markComplete?: () => Promise<void>;
   chapter?: { title: string; endSeconds: number };
   bookmarks?: BookmarkContext;
 }
+export interface SavedPlacesContext {
+  entity: ProgressEntity;
+  current: string;
+  alternatives: readonly { id: string; label: string; source: string; completed: boolean; restore: () => Promise<void> }[];
+}
 const label = (point: ProgressPoint, selection: SpokenSelection) => {
   const part = (selection.allParts ?? selection.parts ?? [selection.entry]).find(item => item.id === point.partId);
-  const seconds = Math.floor(point.positionMs / 1000);
-  return `${part?.title || selection.entry.title} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}${point.completed ? ' · Finished' : ''}`;
+  const offset = point.positionMs / 1000;
+  const chapter = part?.chapters?.findLast(mark => mark.startSeconds <= offset);
+  const seconds = Math.floor(offset - (chapter?.startSeconds ?? 0));
+  return `${chapter?.title || part?.title || 'Another part'} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}${point.completed ? ' · Finished' : ''}`;
 };
 
 export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, retry: (selection: SpokenSelection) => Promise<void>) {
@@ -47,9 +54,7 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
   useEffect(() => { if (!enabled) { recorder.clear(); setActive(undefined); setView(undefined); } }, [enabled, recorder]);
   useEffect(() => {
     recorder.observe(snapshot);
-    // A book with conflicting saved positions waits for a choice while the old song is still in the queue.
-    const entity = active?.selection.entity;
-    if (entity && snapshot.queue[snapshot.index]?.mediaKind === 'music' && !active.journal.getSnapshot(entity)?.conflict) {
+    if (active && snapshot.queue[snapshot.index]?.mediaKind === 'music') {
       setActive(undefined); setView(undefined);
     }
   }, [active, recorder, snapshot]);
@@ -59,8 +64,7 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     const changed = () => {
       const next = journal.getSnapshot(selection.entity!);
       setView(next);
-      if (next?.conflict) { recorder.clear(); setQueueSpokenContext(null); void playback.pause().catch(() => undefined); }
-      else if (next?.nativeContext && matchesNativeQueue(next.nativeContext, current.current)) setQueueSpokenContext(next.nativeContext);
+      if (next?.nativeContext && matchesNativeQueue(next.nativeContext, current.current)) setQueueSpokenContext(next.nativeContext);
     };
     changed(); return journal.subscribe(changed);
   }, [active, recorder]);
@@ -87,7 +91,6 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
       loaded = await journal.load(selection.entity);
       setMessage('Using the position saved on this device. It will sync when your server is available.');
     }
-    if (loaded.conflict) { setActive({ selection, journal, lastPartId: (selection.allParts ?? selection.parts ?? [selection.entry]).at(-1)!.id }); setView(loaded); return undefined; }
     return { selection: resumeSpokenSelection(selection, loaded.local), journal, point: loaded.local };
   }
   async function persistStart(prepared: PreparedSpoken, partIds: readonly string[], queueReady?: Promise<void>) {
@@ -131,7 +134,6 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     if (!journal || !selection.entity) return { selection };
     const loaded = await journal.load(selection.entity);
     const lastPartId = plan.lastPartId!;
-    if (loaded.conflict) { setActive({ selection, journal, lastPartId, offlinePartId: item.id, retry: retryOffline }); setView(loaded); return; }
     const resume = requested?.resume !== false && loaded.local.partId === item.id && !loaded.local.completed;
     const duration = selection.entity.kind === 'rss' || item.durationKind === 'estimate' ? undefined : item.durationSeconds;
     const startSeconds = requested?.resume === false ? requested.startSeconds : resume ? resumePositionMs(loaded.local.positionMs, duration) / 1000 : 0;
@@ -162,11 +164,8 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     const next = journal.getSnapshot(checkpoint.entity);
     if (!selected || next?.nativeContext?.bindingId !== checkpoint.bindingId) return;
     const parts = selected.allParts!;
-    if (next.conflict) { recorder.clear(); setQueueSpokenContext(null); await playback.pause(); }
-    else {
-      setQueueSpokenContext(next.nativeContext, checkpoint.sequence);
-      recorder.begin(checkpoint.entity, journal, parts.map(item => item.id), new Map(parts.flatMap(item => item.durationSeconds === undefined ? [] : [[item.id, item.durationSeconds]])));
-    }
+    setQueueSpokenContext(next.nativeContext, checkpoint.sequence);
+    recorder.begin(checkpoint.entity, journal, parts.map(item => item.id), new Map(parts.flatMap(item => item.durationSeconds === undefined ? [] : [[item.id, item.durationSeconds]])));
     if (!stillCurrent()) return;
     const sameEntity = active?.selection.entity?.kind === selected.entity?.kind && active?.selection.entity?.id === selected.entity?.id;
     setActive({ selection: selected, journal, lastPartId: checkpoint.lastPartId,
@@ -175,18 +174,6 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
   }
   resume.current = async () => { const generation = lifecycle.current; const owns = () => generation === lifecycle.current;
     const recovered = await recover(owns); if (owns()) await reattach(recovered, owns); };
-  async function resolve(keepLocal: boolean) {
-    if (!active?.selection.entity || !view?.conflict) return;
-    recorder.clear(); await playback.pause();
-    const local = view.local;
-    const resolved = await active.journal.resolveConflict(active.selection.entity, keepLocal ? { choice: 'apply-local', intent: {
-      action: local.completed ? 'complete' : 'seek', partId: local.partId || active.selection.entry.id, positionMs: local.positionMs,
-    } } : { choice: 'keep-remote' });
-    if (active.offlinePartId && resolved.local.partId && resolved.local.partId !== active.offlinePartId) {
-      setMessage('Kept the saved server position. Download that part to continue offline.'); return;
-    }
-    await (active.retry ?? retry)({ ...active.selection, resume: true });
-  }
   const currentItem = snapshot.queue[snapshot.index];
   const currentPart = active && (active.selection.allParts ?? active.selection.parts ?? [active.selection.entry]).find(part => part.id === currentItem?.id);
   const chapterIndex = currentPart?.chapters?.findLastIndex(chapter => chapter.startSeconds <= snapshot.positionSeconds) ?? -1;
@@ -194,9 +181,41 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
   const chapterEnd = currentPart?.chapters?.[chapterIndex + 1]?.startSeconds ?? currentPart?.durationSeconds;
   const progressDuration = active?.selection.entity?.kind === 'rss' || currentItem?.durationKind === 'estimate'
     ? snapshot.durationSeconds > 0 ? snapshot.durationSeconds : undefined : currentPart?.durationSeconds ?? currentItem?.durationSeconds;
+  const selectionGeneration = lifecycle.current;
+  async function restorePlace(point: ProgressPoint) {
+    if (selectionGeneration !== lifecycle.current || !active?.selection.entity || !currentPart || !point.partId) return;
+    const { selection, journal } = active;
+    const entity = active.selection.entity;
+    if (active.offlinePartId && active.offlinePartId !== point.partId) throw Error('Open this title in Library or download the other part to use this place.');
+    const parts = selection.allParts ?? selection.parts ?? [selection.entry];
+    if (!parts.some(item => item.id === point.partId)) throw Error('Open this title from Library to load all parts before using this place.');
+    const chosen = resumeSpokenSelection({ ...selection, resume: true }, { ...point, completed: false });
+    const playing = playback.getSnapshot();
+    if (playing.queue[playing.index]?.id !== currentPart.id) throw Error('The playing part changed. Open Saved places again.');
+    await journal.rememberPosition(entity, currentPart.id, boundedPositionMs(playing.positionSeconds, progressDuration));
+    if (selectionGeneration !== lifecycle.current) return;
+    if (point.completed) {
+      recorder.clear(); await playback.pause();
+      if (selectionGeneration !== lifecycle.current) return;
+      setQueueSpokenContext(null);
+      await journal.record(entity, { action: 'complete', partId: point.partId, positionMs: point.positionMs });
+      await journal.flush(entity);
+    } else await (active.retry ?? retry)({ ...chosen, resume: false });
+  }
+  const livePoint = view && currentPart ? { ...view.local, partId: currentPart.id,
+    positionMs: boundedPositionMs(snapshot.positionSeconds, progressDuration) } : undefined;
   const presentation: ListeningPresentation = {
     book: currentPart && active?.selection.entity?.kind === 'books' ? active.selection : undefined,
-    bookmarks: active?.selection.entity && currentPart && !view?.conflict ? {
+    savedPlaces: active?.selection.entity && livePoint && view ? {
+      entity: active.selection.entity,
+      current: label(livePoint, active.selection),
+      alternatives: view.savedPlaces.filter(({ point }) => point.partId !== livePoint.partId || point.completed !== livePoint.completed ||
+        point.epoch !== livePoint.epoch || Math.floor(point.positionMs / 1000) !== Math.floor(livePoint.positionMs / 1000)).map(({ point, source }) => ({
+        id: [point.partId, point.positionMs, point.epoch, point.completed].join('/'), label: label(point, active.selection),
+        source: source === 'server' ? 'Server' : 'This device', completed: point.completed, restore: () => restorePlace(point),
+      })),
+    } : undefined,
+    bookmarks: active?.selection.entity && currentPart ? {
       entity: active.selection.entity, partId: currentPart.id, positionMs: boundedPositionMs(snapshot.positionSeconds, progressDuration),
       jump: async (partId, positionMs) => {
         const selected = resumeSpokenSelection({ ...active.selection, resume: true }, { revision: 0, epoch: 0, partId, positionMs, completed: false });
@@ -205,9 +224,7 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     } : undefined,
     chapter: chapter && chapterEnd !== undefined && chapterEnd > snapshot.positionSeconds ? { title: chapter.title, endSeconds: chapterEnd } : undefined,
     message: message || (view?.status === 'error' ? 'Your position is saved on this device. Server sync will retry when you listen again.' : undefined),
-    conflict: active && view?.conflict ? { local: label(view.local, active.selection), remote: label(view.conflict.current, active.selection),
-      keepLocal: () => resolve(true), useRemote: () => resolve(false) } : undefined,
-    markComplete: active?.selection.entity && !view?.local.completed && !view?.conflict && active.lastPartId === currentItem?.id ? async () => {
+    markComplete: active?.selection.entity && !view?.local.completed && active.lastPartId === currentItem?.id ? async () => {
       recorder.clear(); await playback.pause();
       setQueueSpokenContext(null);
       await active.journal.record(active.selection.entity!, { action: 'complete', partId: currentItem!.id,

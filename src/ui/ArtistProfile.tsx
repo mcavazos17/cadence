@@ -177,7 +177,7 @@ function ArtworkAttribution({ credit }: { credit: ArtworkCredit }) {
   const text = <Label tone="secondary" style={styles.small}>Image: {credit.label}{credit.license ? ` · ${credit.license}` : ''}</Label>;
   return credit.url ? <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(credit.url!).catch(() => undefined); }} style={styles.credit}>{text}</Pressable> : text;
 }
-function useProfileImage(profile: MusicProfile | undefined, showImage: boolean, artistId?: string) {
+export function useProfileImage(profile: MusicProfile | undefined, showImage: boolean, artistId?: string) {
   type Portrait = { source: string; uri: string; fromServer: boolean };
   const [image, setImage] = useState<Portrait>();
   const [failure, setFailure] = useState<Portrait>(), [loaded, setLoaded] = useState<Portrait>();
