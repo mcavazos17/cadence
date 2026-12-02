@@ -20,6 +20,10 @@ export async function rememberBook(scope: ListeningScope, id: string, raw: unkno
       ON CONFLICT(scope,id) DO UPDATE SET document=excluded.document WHERE document<>excluded.document`, listeningScopeKey(scope), id, document);
   } catch { /* Optional display metadata must never block playback or downloads. */ }
 }
+export async function forgetCachedBook(scope: ListeningScope, id: string) {
+  const db = await database();
+  await db.runAsync('DELETE FROM BookDetails WHERE scope=? AND id=?', listeningScopeKey(scope), id);
+}
 export async function cachedBook(scope: ListeningScope | undefined, id: string) {
   if (!scope) return;
   try {

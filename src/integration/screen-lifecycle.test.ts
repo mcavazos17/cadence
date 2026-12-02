@@ -135,7 +135,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     '../src/offline/queue-restore': { restoreQueueJournal: async () => false,
       resolveQueueReference: (ref: { id: string; assetId: string }) => session.queueAsset({ id: ref.id, mediaKind: 'music', title: 'Fixture track' }, ref.assetId) },
     '../src/offline/queue-journal': { clearQueueJournal: async () => undefined, readQueueScope: async () => undefined },
-    '../src/listening/book-cache-native': { cachedBook: async () => undefined },
+    '../src/listening/book-cache-native': { cachedBook: async () => undefined, forgetCachedBook: async (_scope: unknown, id: string) => deletionCalls.push('cached:' + id) },
     '../src/playback/preferences-native': { clearPlaybackPreferences: async () => undefined },
     '../src/playback/controller': { PlaybackCommandError },
     '../src/playback/music-continuation': { musicContinuation },
@@ -143,13 +143,13 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
     '../src/listening/offline-request': { OfflineRequestGate, parseOfflineRequest },
     '../src/listening/offline-spoken': { OfflineSpokenError },
     '../src/listening/recent-native': { useRecentListens: () => [], clearRecentListens: async () => {},
-      forgetRecentSong: async (_scope: string, id: string) => { deletionCalls.push('recent:' + id); } },
+      forgetRecentListen: async (_scope: string, id: string) => { deletionCalls.push('recent:' + id); } },
     '../src/listening/native': { readShelfProgress: session.getProgress.bind(session) },
     '../src/listening/recent': { mergeRecentListens, resumeRecentSpoken },
     '../src/session/music-history': { MusicHistoryRecorder, recentPlayableMusic },
     // This fixture exercises routes without listening-progress advertised. The
     // journal/recorder/resume behavior is covered by its separate focused tests.
-    '../src/listening/use-spoken-progress': { useSpokenProgress: () => ({ prepare: async (selection: unknown) => ({ selection }), persistStart: () => persistStart(), activate: async () => undefined,
+    '../src/listening/use-spoken-progress': { useSpokenProgress: () => ({ forgetBook: (id: string) => { deletionCalls.push('progress:' + id); return []; }, prepare: async (selection: unknown) => ({ selection }), persistStart: () => persistStart(), activate: async () => undefined,
       prepareOffline: async (plan: OfflineSpokenPlan) => ({ selection: { ...plan.selection!, startSeconds: 23 } }),
       clear: async () => undefined, recover: async () => undefined, reattach: async () => undefined,
       presentation: {}, pause: playback.pause, seek: playback.seek }) },
@@ -185,7 +185,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
 }
 
 test('only an accepted delete refreshes the library and a retained confirmation cannot target another account', async () => {
-  const f = harness(['device-sessions', 'music-deletion', 'music-deletion-eligibility']);
+  const f = harness(['device-sessions', 'music-deletion', 'music-deletion-eligibility', 'torrent-protected-deletion']);
   await f.start(); await f.enroll(originA); await f.settle();
   const action = f.render().browser!.musicDeletion!;
   f.handlers.set('/tracks/' + idA + '/deletion-eligibility', async () => json({ status:'deletable' }));
@@ -205,6 +205,22 @@ test('only an accepted delete refreshes the library and a retained confirmation 
   await assert.rejects(action.remove(idA), { code: 'superseded' }); assert.equal(attempts, 1);
 });
 
+test('whole-book deletion leaves local state intact if a part starts seeding and evicts only the confirmed book', async () => {
+  const f = harness(['device-sessions','music-deletion','music-deletion-eligibility','torrent-protected-deletion']);
+  await f.start(); await f.enroll(originA); await f.settle();
+  const action = f.render().spoken!.bookDeletion!;
+  f.handlers.set('/books/'+idA+'/deletion-eligibility', async () => json({status:'seeding'}));
+  assert.equal(await action.eligibility(idA), 'seeding');
+  f.handlers.set('/books/'+idA, async () => json({errorCode:'torrent_seeding'},409));
+  await assert.rejects(action.remove(idA),{code:'torrent_seeding'});
+  assert.deepEqual(f.deletionCalls, []); assert.equal(f.render().spoken?.deletedBook,undefined);
+  f.handlers.set('/books/'+idA, async (_url, init) => { assert.equal(init.method,'DELETE'); return new Response(null,{status:204}); });
+  await action.remove(idA);
+  assert.deepEqual(f.deletionCalls,['mirror','progress:'+idA,'queue:'+idA,'cached:'+idA,'recent:'+idA]);
+  assert.equal(f.render().spoken?.deletedBook?.id,idA);
+  await f.render().onDisconnect(); assert.equal(f.render().spoken?.bookDeletion,undefined);
+  await assert.rejects(action.remove(idA),{code:'superseded'});
+});
 test('Music shelves settle independently when history is unavailable and the album collection is empty', async () => {
   const f = harness(['device-sessions', 'music-collections']);
   await f.start();

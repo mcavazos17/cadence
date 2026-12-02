@@ -10,9 +10,9 @@ export interface MusicDeletion {
   remove: (trackId: string) => Promise<void>;
 }
 
-/** Mount for one selected song. Closing the action sheet discards its confirmation. */
-export function DeleteTrackAction({ track, deletion, onDone, onCancel, children }: React.PropsWithChildren<{
-  track: { id: string; title: string; artist?: string }; deletion: MusicDeletion; onDone: () => void; onCancel?: () => void;
+/** Mount for one selected library item. Closing the action sheet discards its confirmation. */
+export function DeleteTrackAction({ track, book = false, deletion, onDone, onCancel, children }: React.PropsWithChildren<{
+  book?: boolean; track: { id: string; title: string; artist?: string }; deletion: MusicDeletion; onDone: () => void; onCancel?: () => void;
 }>) {
   const { colors } = useCadenceTheme();
   const { eligibility } = deletion;
@@ -37,7 +37,10 @@ export function DeleteTrackAction({ track, deletion, onDone, onCancel, children 
     ? inspection.status : undefined;
   const canDelete = status === 'deletable';
   const confirming = canDelete && confirm;
-  const label = confirming ? 'Permanently delete song' : 'Delete from server…';
+  const noun = book ? 'audiobook' : 'song';
+  const seedingNotice = book ? 'This audiobook can’t be deleted because a torrent is using one or more of its files for seeding.'
+    : 'This song can’t be deleted because a torrent is using its file for seeding.';
+  const label = confirming ? 'Permanently delete ' + noun : 'Delete from server…';
   async function press() {
     if (!canDelete || inspection?.ticket !== visit.current || pending.current) return;
     if (!confirming) { setConfirm(true); setMessage(undefined); return; }
@@ -49,21 +52,22 @@ export function DeleteTrackAction({ track, deletion, onDone, onCancel, children 
     } catch (failure) {
       if (ticket !== visit.current) return;
       setConfirm(false);
-      setMessage(failure instanceof SessionError ? failure.message : 'Could not confirm this change. Refresh your library and try again.');
+      setMessage(failure instanceof SessionError ? (failure.code === 'torrent_seeding' ? seedingNotice : failure.message) : 'Could not confirm this change. Refresh your library and try again.');
       setRevision(n => n + 1);
     } finally { if (ticket === visit.current) { pending.current = false; setBusy(false); } }
   }
   return <View style={styles.group}>
     {!confirming && children}
-    {status === 'read-only' && <Label tone="secondary" accessibilityLiveRegion="polite">Stored in your read-only music library.</Label>}
-    {confirming && <Label accessibilityLiveRegion="polite">Permanently delete “{track.title}”{track.artist ? ' by ' + track.artist : ''} from Cadence Server? This deletes its stored music files and song metadata for everyone using this library.</Label>}
-    {message && status !== 'read-only' && <Label tone="error" accessibilityLiveRegion="polite">{message}</Label>}
+    {status === 'read-only' && <Label tone="secondary" accessibilityLiveRegion="polite">{book ? 'Stored in your read-only audiobook library.' : 'Stored in your read-only music library.'}</Label>}
+    {status === 'seeding' && <Label accessibilityRole="alert" accessibilityLiveRegion="polite">{seedingNotice}</Label>}
+    {confirming && <Label accessibilityLiveRegion="polite">Permanently delete “{track.title}”{track.artist ? ' by ' + track.artist : ''} from Cadence Server? {book ? 'This deletes all its stored audio files, chapters, listening progress, bookmarks and book metadata' : 'This deletes its stored music files and song metadata'} for everyone using this library.</Label>}
+    {message && status !== 'read-only' && status !== 'seeding' && <Label tone="error" accessibilityRole="alert" accessibilityLiveRegion="polite">{message}</Label>}
     {canDelete && <MotionPressable accessibilityRole="button" accessibilityLabel={label} disabled={busy}
       accessibilityState={{ busy, disabled: busy }} onPress={() => void press()}
       style={[styles.action, { borderColor: colors.error, opacity: busy ? .6 : 1 }]}>
       <Label tone="error" style={styles.text}>{label}</Label>
     </MotionPressable>}
-    {confirming && <ActionButton secondary label="Keep song" disabled={busy} onPress={() => setConfirm(false)} />}
+    {confirming && <ActionButton secondary label={'Keep ' + noun} disabled={busy} onPress={() => setConfirm(false)} />}
     {!confirming && onCancel && <ActionButton secondary label="Cancel" onPress={onCancel} />}
   </View>;
 }

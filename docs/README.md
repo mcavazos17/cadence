@@ -1,5 +1,7 @@
 # Cadence mobile: implementation handoff
 
+**Torrent-aware server deletion.** Open a song’s library actions, an audiobook’s **⋯** menu, or **Playback settings** in the full player. When a torrent is using the song or any part of the audiobook for seeding, Cadence shows an accessible explanation. An eligible item offers **Delete from server…** followed by a confirmation naming the song or whole book. Whole-book deletion covers every stored part, chapter, bookmark and listening position on the server. Both media types require a connected server advertising `torrent-protected-deletion` and an owner grant for this device. Downloaded audio on the phone can still be managed separately from Downloads.
+
 **Android build 55.** Opening a song’s actions checks its deletion eligibility with Cadence Server. Songs from protected library folders show “Stored in your read-only music library.” The permanent deletion action requires a positive result for that song and device.
 
 **Android build 54.** The audiobook Continue listening card uses the same themed glass as the other Home panels, including the opaque fallback for reduced transparency.

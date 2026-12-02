@@ -164,6 +164,7 @@ test('Home reserves the spotlight until recent history settles and keeps known e
 function playerFixture(fontScale = 1) {
   const colors = palettes.cyberpunk.colors;
   return load('./Player.tsx', {
+    './DeleteTrackAction': { DeleteTrackAction: 'DeleteTrackAction' },
     '../playback': {}, './SongRail': { SongRail: 'SongRail' }, '../cast/CastOutputButton': { CastOutputButton: 'CastOutputButton' },
     react: { memo: (fn: unknown) => fn, useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn, useState: (value: unknown) => [value, () => {}] },
     'react-native': { Platform: { OS: 'android' }, useWindowDimensions: () => ({fontScale, height: 844}), StyleSheet: { create: (value: unknown) => value }, View: 'View' },

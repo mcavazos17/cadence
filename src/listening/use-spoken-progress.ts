@@ -48,6 +48,7 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     offlinePartId?: string; retry?: (selection: SpokenSelection) => Promise<void> }>();
   const [view, setView] = useState<ListeningSnapshot>();
   const [displayBook, setDisplayBook] = useState<{ queue: PlaybackSnapshot['queue']; selection: SpokenSelection }>();
+  const activeRef = useRef(active); activeRef.current = active;
   const current = useRef(snapshot); current.current = snapshot;
   const lifecycle = useRef(0);
   const resume = useRef<() => Promise<void>>(async () => undefined);
@@ -147,6 +148,15 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     if (!resume && loaded.local.partId && loaded.local.partId !== item.id) setMessage('Your saved position is in another part. Playing this selected downloaded part from the beginning.');
     return { selection: { ...selection, startSeconds, resume }, journal, point: loaded.local, lastPartId,
       offlinePartId: item.id, retry: retryOffline };
+  }
+  function forgetBook(id: string) {
+    const selection = activeRef.current?.selection;
+    const entity = selection?.entity;
+    if (!selection || entity?.kind !== 'books' || entity.id !== id) return [];
+    ++lifecycle.current;
+    recorder.clear(); setQueueSpokenContext(null);
+    setActive(undefined); setView(undefined); setMessage(undefined); setDisplayBook(undefined);
+    return (selection.allParts ?? selection.parts ?? [selection.entry]).map(part => part.id);
   }
   async function clear() {
     ++lifecycle.current;
@@ -262,7 +272,7 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
       await active.journal.flush(active.selection.entity!);
     } : undefined,
   };
-  return { prepare, prepareOffline, persistStart, activate, clear, recover, reattach, presentation,
+  return { prepare, prepareOffline, persistStart, activate, clear, forgetBook, recover, reattach, presentation,
     pause: async () => { await playback.pause(); await recorder.checkpoint(playback.getSnapshot()); },
     seek: async (seconds: number) => { await playback.seek(seconds); await recorder.checkpoint({ ...playback.getSnapshot(), positionSeconds: seconds }, 'seek'); },
   };

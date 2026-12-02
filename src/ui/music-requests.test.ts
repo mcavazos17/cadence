@@ -77,6 +77,26 @@ test('track menus keep ordinary controls during lookup and offer deletion only a
   confirm.props.onPress(); confirm.props.onPress(); await tick();
   assert.deepEqual(deleted, [id(5)]); assert.equal(done, 1);
 });
+test('songs and whole books explain seeding, keep ordinary actions, and announce a refusal after confirmation', async () => {
+  for (const book of [false, true]) {
+    const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
+    let status = 'seeding', calls = 0;
+    const props = { book, track: {id:id(4),title:'Fixture item'}, deletion: {
+      eligibility: async () => status, remove: async () => { calls++; status = 'seeding'; throw new SessionError('torrent_seeding'); },
+    }, children:{type:'ActionButton',props:{label:'Play'}}, onDone: () => assert.fail('blocked') };
+    const noun = book ? 'audiobook' : 'song', press = (label: string) => find(f.render(props), p => (p.accessibilityLabel ?? p.label) === label).props.onPress();
+    function blocked() {
+      const tree = f.render(props);
+      assert.ok(find(tree,p => p.accessibilityRole === 'alert' && p.children.includes('torrent') && p.children.includes('seeding')));
+      assert.ok(find(tree,p => p.label === 'Play')); assert.ok(!walk(tree).some(n => n.props?.accessibilityLabel === 'Delete from server…'));
+    }
+    f.render(props); await tick(); blocked(); assert.equal(calls,0);
+    status='deletable'; props.deletion.eligibility = async () => status;
+    f.render(props); await tick(); press('Delete from server…'); press('Keep '+noun); assert.equal(calls,0);
+    press('Delete from server…'); press('Permanently delete '+noun); await tick(); f.render(props); await tick();
+    blocked(); assert.equal(calls,1);
+  }
+});
 test('late eligibility, unavailable responses and refused deletes cannot enable a stale destructive action', async () => {
   const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
   let done!: (status: string) => void; let mutations=0;

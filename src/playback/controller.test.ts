@@ -111,6 +111,19 @@ test('observer state excludes credentials and caller mutations cannot change nat
   assert.ok(Object.isFrozen(controller.getSnapshot().queue[0]));
 });
 
+test('whole book removal drops its remote parts and preserves other books and their playback position', async () => {
+  const player = createPlaybackController(new NativeFake(), () => NOW);
+  const id = '00000000-0000-0000-0000-000000000099';
+  const part = { ...item(), mediaKind:'audiobook' as const, artworkRef:{kind:'books' as const,id} };
+  const older = { ...item('two'), id:'legacy-part', mediaKind:'audiobook' as const };
+  const different = { ...part, id:'other', artworkRef:{kind:'books' as const,id:'00000000-0000-0000-0000-000000000098'} };
+  await player.setQueue([part, older, different],2,35);
+  assert.equal(await player.removeServerTrack(id,'audiobook',['legacy-part']),false);
+  assert.deepEqual(player.getSnapshot().queue.map(q=>q.id),['other']);
+  assert.equal(player.getSnapshot().positionSeconds,35);
+  assert.equal(await player.removeServerTrack(different.artworkRef.id,'audiobook'),true);
+  assert.deepEqual(player.getSnapshot().queue,[]);
+});
 test('deleting a server song removes every remote occurrence, preserves the current clock and keeps local downloads', async () => {
   const driver = new NativeFake(), player = createPlaybackController(driver, () => NOW);
   const first = item('one'), second = item('two');

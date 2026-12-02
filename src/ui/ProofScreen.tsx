@@ -153,6 +153,12 @@ export function ProofScreen(props: ProofScreenProps) {
   const [playerOpen, setPlayerOpen] = useState(false);
   const [bookRoute, setBookRoute] = useState<{source:CoverOrigin; scope?:string}>();
   const activeBookRoute = bookRoute?.scope === props.libraryScope ? bookRoute : undefined;
+  useEffect(() => {
+    const removed = props.spoken?.deletedBook;
+    if (!removed) return;
+    setBookRoute(previous => previous?.source.item.id === removed.id ? undefined : previous);
+    setOpenEntry(previous => previous?.entry.kind === 'book' && previous.entry.id === removed.id ? undefined : previous);
+  }, [props.spoken?.deletedBook]);
   const routeRef = useRef(activeBookRoute); routeRef.current = activeBookRoute;
   useEffect(() => { setBookRoute(undefined); }, [props.libraryScope]);
 
@@ -347,15 +353,15 @@ export function ProofScreen(props: ProofScreenProps) {
               })}
             </ScrollView></View>
           </>}
-          {section === 'library' && mixed && !tool && <MixedLibrary key={props.libraryScope} recents={props.catalog.recentListens ?? []}
-            onRecent={playRecent} musicDeletion={props.browser?.musicDeletion}
+          {section === 'library' && mixed && !tool && <MixedLibrary key={(props.libraryScope ?? '') + (props.spoken?.deletedBook?.revision ?? 0)} recents={props.catalog.recentListens ?? []}
+            onRecent={playRecent} bookDeletion={props.spoken?.bookDeletion} musicDeletion={props.browser?.musicDeletion}
             request={props.spoken?.request} capabilities={props.spoken?.capabilities ?? []} online={props.connection.phase === 'connected'}
             onAlbum={openAlbum} onLiked={props.onDiscovery ? () => openTool('liked') : undefined}
             onSpoken={entry => { openLibrary(entry.kind === 'book' ? 'books' : 'podcasts'); setOpenEntry({ entry, scope: props.libraryScope }); }} />}
           <LibraryPanel visible={(section === 'library' && !mixed || section === 'search') && libraryKind === 'music' && !tool}>{props.browser
             ? <LibraryBrowser {...props.browser} artistBackInHeader={artistDetail} onPlayArtist={props.browser.onPlayArtist ? (id, shuffle) => run(() => props.browser!.onPlayArtist!(id, shuffle)) : undefined} initialSearchSection={searchSection} onOpenRequests={() => search(true)} searchMode={section === 'search'} currentId={current?.id} playing={props.playback.snapshot.status === 'playing'} onPlay={playTrack} onRefresh={refresh} onLoadMore={more} onDownload={props.downloads?.available ? props.downloads.enqueue : undefined} onOpenDownloads={props.downloads && (() => openTool('downloads'))} onOpenSaved={props.savedMusic && (() => openTool('saved'))} onSave={props.savedMusic && (id => openTool('saved', id))} />
             : <LibraryPane catalog={props.catalog} currentId={current?.id} playing={props.playback.snapshot.status === 'playing'} onPlay={playTrack} onRefresh={refresh} onLoadMore={more} />}</LibraryPanel>
-          {(['books', 'podcasts'] as const).map(kind => visited[kind] ? <LibraryPanel key={kind + (props.libraryScope ?? '')} visible={section === 'library' && !mixed && libraryKind === kind && !tool}>{props.spoken ? <SpokenBrowser kind={kind} openEntry={openEntry && openEntry.scope === props.libraryScope && kind === (openEntry.entry.kind === 'book' ? 'books' : 'podcasts') ? openEntry : undefined} onExitRequests={exitBookRequests} onDetailChange={onSpokenDetail} active={focused && !tool && section === 'library' && !mixed && libraryKind === kind} searchSignal={signals[kind]} requestsSignal={kind === 'books' ? signals.requests : undefined} actions={{ ...props.spoken, openDownloads: props.downloads && (() => openTool('downloads')), checkServer: refresh }} /> : <View style={styles.banner}><Notice message={`${kind === 'books' ? 'Audiobooks' : 'Podcasts'} need an updated Cadence Server. Your existing music library remains available.`} action={refresh} actionLabel="Check server again" />{props.downloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={props.downloads.open} /> : null}</View>}</LibraryPanel> : null)}
+          {(['books', 'podcasts'] as const).map(kind => visited[kind] ? <LibraryPanel key={kind + (props.libraryScope ?? '') + (kind === 'books' ? props.spoken?.deletedBook?.revision ?? 0 : '')} visible={section === 'library' && !mixed && libraryKind === kind && !tool}>{props.spoken ? <SpokenBrowser kind={kind} openEntry={openEntry && openEntry.scope === props.libraryScope && (openEntry.entry.kind !== 'book' || openEntry.entry.id !== props.spoken.deletedBook?.id) && kind === (openEntry.entry.kind === 'book' ? 'books' : 'podcasts') ? openEntry : undefined} onExitRequests={exitBookRequests} onDetailChange={onSpokenDetail} active={focused && !tool && section === 'library' && !mixed && libraryKind === kind} searchSignal={signals[kind]} requestsSignal={kind === 'books' ? signals.requests : undefined} actions={{ ...props.spoken, openDownloads: props.downloads && (() => openTool('downloads')), checkServer: refresh }} /> : <View style={styles.banner}><Notice message={`${kind === 'books' ? 'Audiobooks' : 'Podcasts'} need an updated Cadence Server. Your existing music library remains available.`} action={refresh} actionLabel="Check server again" />{props.downloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={props.downloads.open} /> : null}</View>}</LibraryPanel> : null)}
         </View>
         {inMore && !category && <ScrollView contentContainerStyle={[styles.moreContent, expanded && styles.moreWide]}>
           <View style={[glass.panel, styles.moreGroup]}>
@@ -411,7 +417,7 @@ export function ProofScreen(props: ProofScreenProps) {
             <ActionButton label="Preview video" disabled={!pastedVideo} onPress={reviewLink} />
         </SheetScrollView>
     </GlassSheet>
-    <PlayerModal onSave={props.savedMusic && (id => { setPlayerOpen(false); openTool('saved', id); })} onDownload={props.downloads?.available ? id => void run(() => props.downloads!.enqueue(id)) : undefined} onCredit={openCredit} visible={playerOpen} onClose={() => setPlayerOpen(false)} snapshot={props.playback.snapshot} commands={commands} book={props.listening?.book} chapter={props.listening?.chapter} bookmarks={props.listening?.bookmarks} savedPlaces={props.listening?.savedPlaces} onMarkComplete={props.listening?.markComplete ? () => run(props.listening!.markComplete!) : undefined} />
+    <PlayerModal bookDeletion={props.spoken?.bookDeletion} musicDeletion={props.browser?.musicDeletion} onSave={props.savedMusic && (id => { setPlayerOpen(false); openTool('saved', id); })} onDownload={props.downloads?.available ? id => void run(() => props.downloads!.enqueue(id)) : undefined} onCredit={openCredit} visible={playerOpen} onClose={() => setPlayerOpen(false)} snapshot={props.playback.snapshot} commands={commands} book={props.listening?.book} chapter={props.listening?.chapter} bookmarks={props.listening?.bookmarks} savedPlaces={props.listening?.savedPlaces} onMarkComplete={props.listening?.markComplete ? () => run(props.listening!.markComplete!) : undefined} />
   </View>;
 }
 

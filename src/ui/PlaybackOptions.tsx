@@ -18,8 +18,8 @@ export function PlaybackOptions({ trigger, ...props }: OptionsProps & { trigger:
   </>;
 }
 
-export function PlaybackOptionsSheet({ snapshot, commands, chapter, section, onClose }: OptionsProps & {
-  section?: PlaybackSection; onClose: () => void;
+export function PlaybackOptionsSheet({ snapshot, commands, chapter, section, onClose, mediaActions }: OptionsProps & {
+  mediaActions?: React.ReactNode; section?: PlaybackSection; onClose: () => void;
 }) {
   const { colors } = useCadenceTheme();
   const [sleepTitle, setSleepTitle] = useState<string>();
@@ -40,6 +40,7 @@ export function PlaybackOptionsSheet({ snapshot, commands, chapter, section, onC
         <View style={styles.options}>{[15, 30, 45, 60].map(minutes => <ActionButton key={minutes} label={`${minutes} min`} secondary onPress={() => void timer({ mode: 'after', seconds: minutes * 60 })} />)}</View>
         <ActionButton secondary label={chapter ? `End of chapter: ${chapter.title} (${durationLabel(chapter.endSeconds)})` : music ? 'End of this song' : 'End of this part'} onPress={() => void timer({ mode: 'chapter', endSeconds: chapter?.endSeconds }, chapter?.title)} />
         <ActionButton label="Turn sleep timer off" secondary disabled={controls.sleep.mode === 'off'} onPress={() => void timer({ mode: 'off' })} /></>}
+        {section === 'all' && mediaActions}
       </SheetScrollView>
     </View></GlassSheet>;
 }

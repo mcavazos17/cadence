@@ -15,15 +15,15 @@ import { Icon } from './Icons';
 import { useCadenceTheme } from './theme';
 import { DeleteTrackAction, type MusicDeletion } from './DeleteTrackAction';
 
-interface Row { key: string; title: string; detail: string; play: () => void; art: () => React.ReactNode; action: string; song?: RecentListen }
+interface Row { key: string; title: string; detail: string; play: () => void; art: () => React.ReactNode; action: string; song?: RecentListen; book?: { id: string; title: string; artist?: string } }
 interface Props {
   recents: readonly RecentListen[]; onRecent: (item: RecentListen) => void; onAlbum: (album: Album) => void;
   onSpoken: (entry: SpokenEntry) => void; onLiked?: () => void; request?: (path: string) => Promise<unknown>;
   capabilities: readonly string[]; online: boolean;
-  musicDeletion?: MusicDeletion;
+  musicDeletion?: MusicDeletion; bookDeletion?: MusicDeletion;
 }
 
-export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, request, capabilities, online, musicDeletion }: Props) {
+export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, request, capabilities, online, musicDeletion, bookDeletion }: Props) {
   const { colors } = useCadenceTheme();
   const { width, fontScale } = useWindowDimensions();
   const coverSize = width < 340 || fontScale > 1.35 ? 60 : 82;
@@ -57,6 +57,7 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
     function addListen(item: RecentListen) {
       add({ key: item.mediaKind + item.id, title: item.title, detail: [mediaLabel[item.mediaKind], item.artist].filter(Boolean).join(' · '),
         song: item.mediaKind === 'music' ? item : undefined,
+        book: item.mediaKind === 'audiobook' && item.progressKind === 'books' ? item : undefined,
         art: () => <ListenArtwork item={item} size={coverSize} />, action: item.mediaKind === 'music' ? 'Play' : 'Resume', play: () => actions.current.onRecent(item) });
     }
     recents.forEach(addListen);
@@ -64,6 +65,7 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
     for (const entries of [bookItems, feedItems, showItems]) for (const entry of entries) {
       const book = entry.kind === 'book';
       add({ key: (book ? 'audiobook' : entry.kind) + entry.id, title: entry.title, detail: [book ? 'Audiobook' : 'Podcast', entry.author].filter(Boolean).join(' · '),
+        book: book ? { id: entry.id, title: entry.title, artist: entry.author } : undefined,
         art: () => <SpokenArtwork title={entry.title} size={book ? Math.round(coverSize / 1.3) : coverSize} book={book} bookId={book ? entry.id : undefined} artworkRef={entry.artworkRef} />,
         action: book ? 'Open book' : 'Open show', play: () => actions.current.onSpoken(entry) });
     }
@@ -75,6 +77,8 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
     return { byKey, rows };
   }, [recents, hasLiked, coverSize, bookItems, feedItems, showItems, songItems, albumItems, order]);
   const chosen = selected && byKey.get(selected);
+  const selectedItem = chosen && (chosen.song ?? chosen.book);
+  const deletion = chosen && (chosen.book ? bookDeletion : musicDeletion);
   const playChosen = chosen && <ActionButton label={chosen.action} onPress={() => { select(undefined); chosen.play(); }} />;
   const more = songPage.nextCursor || albumPage.nextCursor || shelves.some(shelf => shelf.state.next);
   const failed = songPage.error || albumPage.error || shelves.some(shelf => shelf.state.error);
@@ -101,7 +105,7 @@ export function MixedLibrary({ recents, onRecent, onAlbum, onSpoken, onLiked, re
         <Title>Sort library</Title>{(['Recently played', 'Title'] as const).map(value => <ActionButton key={value} label={value} secondary={order !== value}
           onPress={() => { setOrder(value); setSortOpen(false); }} />)}
       </> : chosen ? <><Title>{chosen.title}</Title><Label tone="secondary">{chosen.detail}</Label>
-        {online && musicDeletion && chosen.song ? <DeleteTrackAction key={chosen.key} deletion={musicDeletion} track={chosen.song}
+        {online && deletion && selectedItem ? <DeleteTrackAction key={chosen.key} book={!!chosen.book} deletion={deletion} track={selectedItem}
           onDone={() => { select(current => current === chosen.key ? undefined : current); refresh(); }}>{playChosen}</DeleteTrackAction>
           : playChosen}</> : null}</SheetScrollView>
     </GlassSheet>

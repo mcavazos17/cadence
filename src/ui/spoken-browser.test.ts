@@ -42,7 +42,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   const imports: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     './LoadingSkeleton': { SkeletonGroup: 'SkeletonGroup', SkeletonBlock: 'SkeletonBlock' },
     './SpokenLibrarySearch': { SpokenLibrarySearch: 'SpokenLibrarySearch' },
-    './GlassSheet': { GlassSheet: 'GlassSheet', SheetFlatList: 'FlatList' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
+    './DeleteTrackAction': { DeleteTrackAction: 'DeleteTrackAction' }, './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'SheetScrollView', SheetFlatList: 'FlatList' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
     './ListeningNotes': { ListeningDetails: 'ListeningDetails' },
     'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../session/spoken': spoken,
@@ -167,7 +167,8 @@ test('actual spoken screen makes no catalog or progress request on a legacy serv
 });
 test('actual book chapters and downloads keep ordered parts, author and true final-part provenance', async () => {
   const plays: spoken.SpokenSelection[] = [], downloads: any[] = [];
-  const actions: SpokenBrowserActions = { capabilities: ['spoken-collections'], request: async path => path.startsWith('/spoken/books?') ? { items: [{ id: book, title: 'The crossing', author: 'A Writer' }] } : {
+  const bookDeletion = { eligibility: async () => 'seeding' as const, remove: async () => assert.fail('inspection cannot delete') };
+  const actions: SpokenBrowserActions = { bookDeletion, capabilities: ['spoken-collections'], request: async path => path.startsWith('/spoken/books?') ? { items: [{ id: book, title: 'The crossing', author: 'A Writer' }] } : {
     id: book, kind: 'books', title: 'The crossing', author: 'A Writer', narrator: 'A Reader', series: 'Book one', parts: [
       { assetId: part, title: 'Part one', durationMs: 120000, chapters: [{ title: 'Departure', startMs: 0 }, { title: 'Arrival', startMs: 45000 }] },
       { assetId: last, title: 'Part two', durationMs: 60000, chapters: [] },
@@ -178,6 +179,11 @@ test('actual book chapters and downloads keep ordered parts, author and true fin
   const card = list.props!.renderItem({ item: list.props!.data[0] }); card.props!.onPress(); await tick();
   screen = f.render(); list = find(screen, p => p.numColumns !== undefined);
   assert.equal(list.props!.data.length, 3);
+  assert.equal(walk(screen).some(node => node.type === 'DeleteTrackAction'),false);
+  find(screen, p => p.label === 'Actions for The crossing').props!.onPress();
+  const deletion = find(f.render(),p => p.deletion === bookDeletion).props!;
+  assert.equal(deletion.book,true); assert.equal(deletion.track.id,book); assert.equal(deletion.track.title,'The crossing');
+  deletion.onCancel(); assert.equal(walk(f.render()).some(node => node.type === 'DeleteTrackAction'),false);
   const chapter = list.props!.renderItem({ item: list.props!.data[1] });
   find(chapter, p => p.accessibilityLabel === 'Play Arrival').props!.onPress(); await tick();
   assert.equal(plays[0]!.startSeconds, 45); assert.equal(plays[0]!.collectionAuthor, 'A Writer');

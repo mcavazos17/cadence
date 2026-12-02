@@ -156,7 +156,7 @@ function copyAndValidate(items: readonly MediaQueueItem[], now: number): MediaQu
 export function createPlaybackController(
   driver: NativePlaybackDriver,
   now: () => number = Date.now,
-): PlaybackController & { removeServerTrack(id: string): Promise<boolean> } {
+): PlaybackController & { removeServerTrack(id: string, kind?: 'music' | 'audiobook', partIds?: readonly string[]): Promise<boolean> } {
   let snapshot = EMPTY;
   let privateQueue: MediaQueueItem[] = [];
   let initialized: Promise<void> | undefined;
@@ -227,9 +227,10 @@ export function createPlaybackController(
 
   return {
     getSnapshot: () => snapshot,
-    async removeServerTrack(id: string) {
-      const matches = (item: QueueItem) => item.mediaKind === 'music' && !item.downloadId &&
-        (item.catalogSource?.trackId ?? item.id).toLowerCase() === id.toLowerCase();
+    async removeServerTrack(id: string, kind: 'music' | 'audiobook' = 'music', partIds: readonly string[] = []) {
+      const matches = (item: QueueItem) => item.mediaKind === kind && !item.downloadId && (kind === 'music'
+        ? (item.catalogSource?.trackId ?? item.id).toLowerCase() === id.toLowerCase()
+        : item.artworkRef?.kind === 'books' ? item.artworkRef.id.toLowerCase() === id.toLowerCase() : partIds.includes(item.id));
       if (!snapshot.queue.some(matches)) return false;
       const kept = privateQueue.filter((_, index) => !matches(snapshot.queue[index]!));
       if (!kept.length) { await this.stop(); return true; }

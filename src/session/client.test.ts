@@ -83,7 +83,7 @@ test('music deletion requires an advertised capability and separates permission 
   assert.ok(!legacy.calls.some(c => c.init.method === 'DELETE'));
   let reply = new Response(null, { status: 204 });
   const f = await enrolled(setup(async (url, init) => {
-    if (url.endsWith('/capabilities')) return json({ ...capability, capabilities: ['device-sessions', 'music-deletion','music-deletion-eligibility'] });
+    if (url.endsWith('/capabilities')) return json({ ...capability, capabilities: ['device-sessions', 'music-deletion','music-deletion-eligibility','torrent-protected-deletion'] });
     if (url.endsWith('/sessions/enroll')) return json(token());
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer fixture-access');
     if (url.endsWith('/music-deletion/permission')) return json({ allowed: false });
@@ -106,7 +106,7 @@ test('track deletion eligibility requires the new server capability and validate
   const id='11111111-1111-4111-8111-111111111111';
   let upgraded=false, reply=json({status:'deletable'});
   const f=await enrolled(setup(async (url,init) => {
-    if (url.endsWith('/capabilities')) return json({...capability,capabilities:['device-sessions','music-deletion',...(upgraded?['music-deletion-eligibility']:[])]});
+    if (url.endsWith('/capabilities')) return json({...capability,capabilities:['device-sessions','music-deletion','music-deletion-eligibility',...(upgraded?['torrent-protected-deletion']:[])]});
     if (url.endsWith('/sessions/enroll')) return json(token());
     assert.ok(url.endsWith('/tracks/'+id+'/deletion-eligibility')); assert.equal(init.method,undefined);
     assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-access'); return reply;
@@ -115,13 +115,34 @@ test('track deletion eligibility requires the new server capability and validate
   await assert.rejects(f.client.deleteMusicTrack(id),{code:'incompatible'});
   upgraded=true; await f.client.refreshCapabilities();
   await assert.rejects(f.client.musicDeletionEligibility('../tracks'),{code:'invalid_response'});
-  for (const status of ['deletable','read-only','unavailable']) {
+  for (const status of ['deletable','read-only','seeding','unavailable']) {
     reply=json({status}); assert.equal(await f.client.musicDeletionEligibility(id),status);
   }
   reply=json({allowed:true}); await assert.rejects(f.client.musicDeletionEligibility(id),{code:'invalid_response'});
   reply=json({status:'unknown'}); await assert.rejects(f.client.musicDeletionEligibility(id),{code:'invalid_response'});
   reply=json({},403); await assert.rejects(f.client.musicDeletionEligibility(id),{code:'music_deletion_denied'});
   assert.ok(!f.calls.some(c=>c.init.method==='DELETE'));
+});
+
+test('audiobook deletion verifies the whole book and recognizes the seeding race for songs and books', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  let expected = '/books/' + id + '/deletion-eligibility', reply = json({status:'seeding'});
+  const f = await enrolled(setup(async (url, init) => {
+    if (url.endsWith('/capabilities')) return json({...capability, capabilities:['device-sessions','music-deletion','music-deletion-eligibility','torrent-protected-deletion']});
+    if (url.endsWith('/sessions/enroll')) return json(token());
+    assert.equal(new URL(url).pathname, '/api/mobile/v1' + expected);
+    assert.equal(init.method, expected.endsWith('/deletion-eligibility') ? undefined : 'DELETE');
+    return reply;
+  }));
+  assert.equal(await f.client.bookDeletionEligibility(id), 'seeding');
+  expected = '/books/' + id; reply = json({errorCode:'torrent_seeding'}, 409);
+  await assert.rejects(f.client.deleteAudiobook(id), {code:'torrent_seeding'});
+  expected = '/tracks/' + id; reply = json({errorCode:'torrent_seeding'}, 409);
+  await assert.rejects(f.client.deleteMusicTrack(id), {code:'torrent_seeding'});
+  expected = '/books/' + id; reply = json({errorCode:'track_not_found'}, 404);
+  await assert.rejects(f.client.deleteAudiobook(id), {code:'deletion_unavailable'});
+  reply = json({errorCode:'book_not_found'}, 404); assert.equal(await f.client.deleteAudiobook(id), 'absent');
+  reply = new Response(null, {status:204}); assert.equal(await f.client.deleteAudiobook(id), 'deleted');
 });
 
 class NativeAuthorityFake implements NativeSessionAuthority {

@@ -41,5 +41,10 @@ test('stored chapters survive a reopened SQLite adapter and stay isolated across
   assert.equal((await open().cachedBook(scope, id))?.title, 'Corrected edition');
   await restored.rememberBook(scope, id, { ...book, id: part });
   assert.equal((await open().cachedBook(scope, id))?.title, 'Corrected edition');
+  const other = { ...scope, deviceSessionId:'other' };
+  await restored.rememberBook(other,id,book);
+  await restored.forgetCachedBook(scope,id);
+  assert.equal(await open().cachedBook(scope,id),undefined);
+  assert.equal((await open().cachedBook(other,id))?.title,'Book');
   db.close();
 });

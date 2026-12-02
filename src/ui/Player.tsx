@@ -6,6 +6,7 @@ import { ActionButton, Artwork, durationLabel, IconButton, Label, Notice, Title,
 import { Icon } from './Icons';
 import { MotionPressable, MotionScene, MotionSelection } from './Motion';
 import { useCadenceTheme } from './theme';
+import { DeleteTrackAction, type MusicDeletion } from './DeleteTrackAction';
 import { PlaybackOptionsSheet, type PlaybackSection } from './PlaybackOptions';
 import { MidnightBackdrop } from './MidnightBackdrop';
 import { DEFAULT_CONTROLS } from '../playback/controls';
@@ -106,9 +107,10 @@ export const MiniPlayer = memo(function MiniPlayer({ snapshot, commands, onExpan
   </View>;
 });
 
-export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, onClose, onQueue, expanded = false, chapter, book, onMarkComplete, bookmarks, savedPlaces }: {
+export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, musicDeletion, bookDeletion, onClose, onQueue, expanded = false, chapter, book, onMarkComplete, bookmarks, savedPlaces }: {
   snapshot: PlaybackSnapshot; commands: PlayerCommands; onClose?: () => void; onQueue: () => void; expanded?: boolean;
   chapter?: { title: string; endSeconds: number }; book?: SpokenSelection; onMarkComplete?: () => Promise<void>;
+  musicDeletion?: MusicDeletion; bookDeletion?: MusicDeletion;
   bookmarks?: BookmarkContext; savedPlaces?: SavedPlacesContext; onCredit?: OpenCredit; onDownload?: (id: string) => void; onSave?: (id: string) => void;
 }) {
   const { colors, material: glass, solidSurfaces } = useCadenceTheme();
@@ -137,6 +139,9 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
     ? snapshot.queue.slice(0, 4).map((entry, index) => ({ entry, index })).filter(row => row.index !== snapshot.index).slice(0, 3)
     : snapshot.queue.slice(snapshot.index + 1, snapshot.index + 4).map((entry, offset) => ({ entry, index: snapshot.index + offset + 1 }));
   const activeBook = isBook && timeline.chapters.some(row => row.partId === item.id) ? book : undefined;
+  const bookId = activeBook?.entity?.kind === 'books' ? activeBook.entity.id : item.artworkRef?.kind === 'books' ? item.artworkRef.id : undefined;
+  const deletion = music ? musicDeletion : isBook && bookId ? bookDeletion : undefined;
+  const mediaId = music ? item.catalogSource?.trackId ?? (!item.downloadId ? item.id : undefined) : bookId;
   const copy = playerCopy(item);
   if (activeBook) {
     copy.title = activeBook.collectionTitle || copy.title;
@@ -281,7 +286,9 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
       {item.mediaKind === 'music' && item.artist && item.albumTitle ? <ListeningDetails kind="track" trackId={item.id} title={item.title} artist={item.artist} album={item.albumTitle} duration={item.durationSeconds} /> : null}
       {snapshot.error ? <Notice error message={snapshot.error.message} /> : null}
     </SheetScrollView>
-    <PlaybackOptionsSheet section={optionsSection} onClose={() => setOptionsSection(undefined)} snapshot={snapshot} commands={commands} chapter={timerChapter} />
+    <PlaybackOptionsSheet mediaActions={optionsSection === 'all' && deletion && mediaId ? <DeleteTrackAction key={item.mediaKind + mediaId}
+      book={isBook} track={{id:mediaId, title:isBook ? copy.title : item.title, artist:isBook ? copy.subtitle : item.artist}} deletion={deletion}
+      onDone={() => { setOptionsSection(undefined); onClose?.(); }} /> : undefined} section={optionsSection} onClose={() => setOptionsSection(undefined)} snapshot={snapshot} commands={commands} chapter={timerChapter} />
     {chaptersOpen && <GlassSheet onRequestClose={() => setChaptersOpen(false)} accessibilityLabel={`Dismiss ${sectionName.toLowerCase()}s`}>
       <View style={styles.queueHeader}><Title>{sectionName}s</Title><IconButton name="close" label={`Close ${sectionName.toLowerCase()}s`} onPress={() => setChaptersOpen(false)} /></View>
         {chapterError && <Notice error message="That chapter could not be opened. Check that its audio is available." />}
@@ -304,15 +311,16 @@ function LivePlayerPanel(props: Omit<React.ComponentProps<typeof PlayerPanel>, '
   return <PlayerPanel {...props} snapshot={usePlayback()} />;
 }
 
-export function PlayerModal({ visible, onClose, snapshot, commands, onCredit, onDownload, onSave, chapter, book, onMarkComplete, bookmarks, savedPlaces }: {
+export function PlayerModal({ visible, onClose, snapshot, commands, onCredit, onDownload, onSave, musicDeletion, bookDeletion, chapter, book, onMarkComplete, bookmarks, savedPlaces }: {
   visible: boolean; onClose: () => void; snapshot: PlaybackSnapshot; commands: PlayerCommands;
   chapter?: { title: string; endSeconds: number }; book?: SpokenSelection; onMarkComplete?: () => Promise<void>;
+  musicDeletion?: MusicDeletion; bookDeletion?: MusicDeletion;
   bookmarks?: BookmarkContext; savedPlaces?: SavedPlacesContext; onCredit?: OpenCredit; onDownload?: (id: string) => void; onSave?: (id: string) => void;
 }) {
   const [showQueue, setShowQueue] = useState(false);
   const closePlayer = () => { setShowQueue(false); onClose(); };
   return <GlassSheet fullScreen visible={visible} onRequestClose={closePlayer} onDismiss={() => setShowQueue(false)} accessibilityLabel="Dismiss player">
-      <LivePlayerPanel book={book} onSave={onSave} onDownload={onDownload} onCredit={onCredit} commands={commands} onClose={closePlayer} onQueue={() => setShowQueue(true)} chapter={chapter} onMarkComplete={onMarkComplete} bookmarks={bookmarks} savedPlaces={savedPlaces} />
+      <LivePlayerPanel musicDeletion={musicDeletion} bookDeletion={bookDeletion} book={book} onSave={onSave} onDownload={onDownload} onCredit={onCredit} commands={commands} onClose={closePlayer} onQueue={() => setShowQueue(true)} chapter={chapter} onMarkComplete={onMarkComplete} bookmarks={bookmarks} savedPlaces={savedPlaces} />
       <QueueModal visible={showQueue && visible} snapshot={snapshot} onClose={() => setShowQueue(false)} onSelect={commands.selectQueueItem} />
   </GlassSheet>;
 }

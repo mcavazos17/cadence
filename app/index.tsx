@@ -19,8 +19,8 @@ import { clearArtwork } from '../src/artwork/cache';
 import { clearMusicMetadata } from '../src/metadata/native';
 import { uuid } from 'expo';
 import { readShelfProgress as readProgress } from '../src/listening/native';
-import { cachedBook } from '../src/listening/book-cache-native';
-import { useRecentListens, clearRecentListens, forgetRecentSong } from '../src/listening/recent-native';
+import { cachedBook, forgetCachedBook } from '../src/listening/book-cache-native';
+import { useRecentListens, clearRecentListens, forgetRecentListen } from '../src/listening/recent-native';
 import { mergeRecentListens, resumeRecentSpoken, type RecentListen } from '../src/listening/recent';
 import { MusicHistoryRecorder, recentPlayableMusic } from '../src/session/music-history';
 import { requestLibraryPage, clearLibraryCache, libraryCatalogChanged } from '../src/library/native';
@@ -75,6 +75,7 @@ export default function Cadence() {
     }
   }, [scopeKey, catalog]);
   const homeSongs = songShelf?.scope === scopeKey ? songShelf.items : [];
+  const [deletedBook, setDeletedBook] = useState<{ scope: string; id: string; revision: number }>();
   const [shelfRevision, setShelfRevision] = useState(0);
   const artistId = catalog.scope.kind === 'artistTracks' ? catalog.scope.id : undefined;
   const [artistShelf, setArtistShelf] = useState<{ scope: string; artistId: string; albums: Album[]; total: number }>();
@@ -482,28 +483,39 @@ export default function Cadence() {
     checkDeletionSession();
     return status;
   }, [checkDeletionSession]);
-  const musicDeletion = scopeKey && session.capabilities.includes('music-deletion') && session.capabilities.includes('music-deletion-eligibility') ? {
-    eligibility,
-    remove: async (id: string) => {
-      checkDeletionSession();
-      await session.deleteMusicTrack(id);
-      checkDeletionSession();
-      libraryCatalogChanged();
+  const bookEligibility = useCallback(async (id: string) => {
+    checkDeletionSession();
+    const status = await session.bookDeletionEligibility(id);
+    checkDeletionSession();
+    return status;
+  }, [checkDeletionSession]);
+  const deletionEnabled = !!scopeKey && ['music-deletion', 'music-deletion-eligibility', 'torrent-protected-deletion'].every(capability => session.capabilities.includes(capability));
+  async function removeMedia(kind: 'music' | 'audiobook', id: string) {
+    checkDeletionSession();
+    if (kind === 'music') await session.deleteMusicTrack(id);
+    else await session.deleteAudiobook(id);
+    checkDeletionSession();
+    libraryCatalogChanged();
+    if (kind === 'music') {
       setSongShelf(previous => previous?.scope === scopeKey ? { ...previous, items: previous.items.filter(song => song.id !== id) } : previous);
       setRecentShelf(previous => previous?.scope === scopeKey ? { ...previous, items: previous.items.filter(song => song.id !== id) } : previous);
-      setShelfRevision(n => n + 1);
-      const updateQueue = playback.removeServerTrack(id).then(async cleared => {
-        checkDeletionSession();
-        if (cleared && !playback.getSnapshot().queue.length) await clearQueueJournal();
-      });
-      try {
-        await Promise.all([updateQueue.finally(() => forgetRecentSong(scopeKey, id)), load()]);
-      } catch (failure) {
-        if (failure instanceof SessionError && failure.code === 'superseded') throw failure;
-        throw new SessionError('deletion_refresh_failed');
-      }
-    },
-  } : undefined;
+    } else setDeletedBook(previous => ({ scope: scopeKey, id, revision: (previous?.revision ?? 0) + 1 }));
+    setShelfRevision(n => n + 1);
+    const removedParts = kind === 'audiobook' ? progress.forgetBook(id) : undefined;
+    const updateQueue = playback.removeServerTrack(id, kind, removedParts).then(async cleared => {
+      checkDeletionSession();
+      if (cleared && !playback.getSnapshot().queue.length) await clearQueueJournal();
+    });
+    try {
+      await Promise.all([updateQueue.finally(() => forgetRecentListen(scopeKey, id, kind)),
+        kind === 'audiobook' && identity ? forgetCachedBook(identity, id) : undefined, load()]);
+    } catch (failure) {
+      if (failure instanceof SessionError && failure.code === 'superseded') throw failure;
+      throw new SessionError('deletion_refresh_failed');
+    }
+  }
+  const musicDeletion = deletionEnabled ? { eligibility, remove: (id: string) => removeMedia('music', id) } : undefined;
+  const bookDeletion = deletionEnabled ? { eligibility: bookEligibility, remove: (id: string) => removeMedia('audiobook', id) } : undefined;
   return <ProofScreen libraryScope={scopeKey} renderTool={(page, close, open, trackId) => {
     if (page === 'downloads') return <DownloadsScreen embedded onBack={close} />;
     if (page === 'saved') return <SavedPane embedded target={trackId} onBack={close} onImports={() => open('imports')} />;
@@ -537,7 +549,7 @@ export default function Cadence() {
       if (revision !== generation.current) throw new Error('Your server connection changed.');
       await browse(destination.scope, destination.title);
     } : undefined}
-    spoken={{ recentListens: localListens, offline, playRecent, capabilities: session.capabilities, request: requestSpoken, play: playSpoken, resolveCoverTrack,
+    spoken={{ bookDeletion, deletedBook: deletedBook?.scope === scopeKey ? deletedBook : undefined, recentListens: localListens, offline, playRecent, capabilities: session.capabilities, request: requestSpoken, play: playSpoken, resolveCoverTrack,
       readOfflineBook: async item => item.progressKind === 'books' ? cachedBook(await readQueueScope(), item.id) : undefined,
       playOfflineChapter: async (item, selection) => {
         if (!item.downloadId || selection.entry.id !== item.partId) throw new OfflineSpokenError('Open Downloads to choose a saved part.');

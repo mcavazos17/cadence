@@ -99,10 +99,10 @@ export async function clearRecentListens() {
   await writes;
 }
 
-export function forgetRecentSong(scope: string, trackId: string): Promise<void> {
+export function forgetRecentListen(scope: string, id: string, kind: 'music' | 'audiobook'): Promise<void> {
   writes = writes.catch(() => undefined).then(async () => {
     const db = await database();
-    await db.runAsync('DELETE FROM Recents WHERE scope=? AND kind=? AND id=?', scope, 'music', trackId.toLowerCase());
+    await db.runAsync('DELETE FROM Recents WHERE scope=? AND kind=? AND id=?', scope, kind, id.toLowerCase());
     notify();
   });
   return writes;
