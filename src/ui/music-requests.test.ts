@@ -34,7 +34,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     '../audiobook-requests/search': bookSearch, '../discovery/spelling': spelling,
     expo: { uuid: { v4: () => '00000000-0000-4000-8000-000000000003' } }, '../music-requests/model': { MusicRequestsModel }, '../music-requests/types': wire,
     './components': Object.fromEntries(['ActionButton', 'Artwork', 'CollectionLink', 'IconButton', 'Label', 'Notice', 'Title'].map(name => [name, name]).concat([['durationLabel', (n: number) => String(n)] as any])),
-    './SongLookup': { SongLookup: 'SongLookup' }, './CandidatePreview': { CandidatePreview: 'CandidatePreview' }, './Icons': { Icon: 'Icon' }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark') }) }, './ArtistProfile': { ArtistProfile: 'ArtistProfile', AlbumProfile: 'AlbumProfile', DiscoveryArtwork: 'DiscoveryArtwork', DiscoveryReleaseProfile: 'DiscoveryReleaseProfile' }, './MusicRequestsPanel': { MusicRequestsPanel: 'MusicRequestsPanel' }, ...imports,
+    './SongLookup': { SongLookup: 'SongLookup' }, './CandidatePreview': { CandidatePreview: 'CandidatePreview' }, './Icons': { Icon: 'Icon' }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark') }) }, './ArtistProfile': { ArtistProfile: 'ArtistProfile', AlbumProfile: 'AlbumProfile', DiscoveryArtwork: 'DiscoveryArtwork', DiscoveryReleaseProfile: 'DiscoveryReleaseProfile' }, './AlbumImportReview': { AlbumImportReview: 'AlbumImportReview' }, './MusicRequestsPanel': { MusicRequestsPanel: 'MusicRequestsPanel' }, ...imports,
   };
   const module = { exports: {} as Record<string, (props: any) => Node> };
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -259,7 +259,7 @@ test('unsupported request capability makes no API calls and exposes a server che
 });
 test('actual request pane never plays indexing music, polls only foreground, and only offers explicit indexed playback', async () => {
   const f = fixture('./MusicRequestsPanel.tsx', 'MusicRequestsPanel'); let current = queued, played = 0;
-  const api = actions({ list: async () => ({ items: [current] }), onPlayReady: async request => { assert.equal(request.playable!.tracks[0]!.assetId, id(9)); played++; } });
+  const api = actions({ list: async () => ({ items: [current] }), get: async () => current, onPlayReady: async request => { assert.equal(request.playable!.tracks[0]!.assetId, id(9)); played++; } });
   const props = { actions: api, mode: 'requests', query: '', onRequests() {} };
   f.render(props); await tick(); let screen = f.render(props);
   const list = find(screen, (_p,n) => n.type === 'FlatList');
@@ -379,4 +379,49 @@ test('song lookup scrolls past sparse MusicBrainz pages, holds results on errors
   fail = false; find(screen, p => p.actionLabel === 'Retry song results').props.action(); await tick();
   screen = f.render(props); screen.props.onEndReached();
   assert.deepEqual(calls, [0, 10, 10]); assert.equal(screen.props.data.length, 2); f.unmount();
+});
+test('a Quarry album opens its scoped review from request details', async () => {
+  const current: wire.MusicRequest = {...queued, provider:'quarry', kind:'album', status:'needs_review', errorCode:'quarry_import_requires_review'};
+  const f = fixture('./MusicRequestsPanel.tsx', 'MusicRequestsPanel');
+  const props = {actions:actions({list:async () => ({items:[current]})}), mode:'requests', query:'', onRequests() {}};
+  f.render(props); await tick();
+  const list = find(f.render(props), (_p, node) => node.type === 'FlatList');
+  list.props.renderItem({item:current}).props.onPress();
+  const screen = f.render(props);
+  const detail = find(screen, (_p, node) => node.type === 'AlbumImportReview');
+  assert.equal(detail.props.request.id, current.id);
+  detail.props.onUpdate({...current, status:'searching', errorCode:undefined, updatedUtc:'2026-11-21T09:00:00Z'});
+  assert.equal(walk(f.render(props)).some(el => el.type === 'AlbumImportReview'), false);
+  f.unmount();
+});
+
+test('missing album tracklist permits only an advertised explicit decision and recovers from a stale revision', async () => {
+  const f = fixture('./AlbumImportReview.tsx','AlbumImportReview');
+  const request: wire.MusicRequest = {...queued, provider:'quarry', kind:'album', status:'needs_review', errorCode:'quarry_import_requires_review'};
+  let revision = 'first', reads = 0, statusReads = 0;
+  const decisions: unknown[][] = [], updates: string[] = [];
+  const api = actions({
+    get:async () => {statusReads++; return request;},
+    albumReview: {
+      get: async () => {reads++; return {id:request.id, revision, reason:'missing_tracklist', actions:['provide-tracklist','retry','dismiss'], expectedTracks:[], observedTracks:[]};},
+      decide: async (...args) => {decisions.push(args); if (args[1] === 'first') throw new SessionError('review_conflict'); return {...request, status:'searching'};},
+    },
+  });
+  const props = { request, actions:api, onUpdate(r:wire.MusicRequest) {updates.push(r.status);} };
+  const render = () => f.render(props), button = (label:string) => find(render(), p => p.label === label).props;
+  render(); await tick();
+  assert.equal(reads, 1); assert.equal(decisions.length, 0);
+  assert.equal(walk(render()).some(el => el.props.label === 'Use the downloaded edition'), false);
+  assert.equal(button('Use tracklist').disabled, true);
+  const enter = (value:string) => find(render(), p => p.multiline).props.onChangeText(value);
+  enter('x'.repeat(301)); assert.equal(button('Use tracklist').disabled, true);
+  enter(' First \n\n Echo\r\nEcho '); assert.equal(button('Use tracklist').disabled, false);
+  const submit = button('Use tracklist').onPress;
+  submit(); submit(); await tick();
+  assert.equal(statusReads, 1); assert.deepEqual(updates, ['needs_review']); assert.deepEqual(structuredClone(decisions), [[request.id, 'first', 'provide-tracklist', ['First','Echo','Echo']]]);
+  assert.equal(walk(render()).some(el => el.props.label === 'Use tracklist'), false);
+  revision = 'second'; button('Reload album review').onPress(); await tick();
+  button('Use tracklist').onPress(); await tick();
+  assert.equal(decisions.length, 2); assert.equal(decisions[1]![1], 'second'); assert.deepEqual(updates, ['needs_review','searching']);
+  f.unmount();
 });

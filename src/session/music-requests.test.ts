@@ -73,12 +73,12 @@ test('YouTube import errors distinguish source, tools, space, and indexing from 
   const failed = await fixture(async () => {throw Error('connection interrupted');});
   await assert.rejects(failed.client.importYouTubeAudio(input), (error:SessionError) => error.code==='youtube_import_unconfirmed');
 });
-async function fixture(handler: FetchTransport, enabled = true) {
+async function fixture(handler: FetchTransport, enabled = true, extraCapabilities: string[] = []) {
   let saved: SavedSession | null = null;
   const calls: { url: string; init: RequestInit }[] = [];
   const client = new SessionClient(async (url, init) => {
     calls.push({ url, init });
-    if (url.endsWith('/capabilities')) return json({ apiVersion: 1, serverId: id(2), name: 'Fixture', mediaTypes: ['music'], capabilities: ['device-sessions', ...(enabled ? ['music-requests'] : [])] });
+    if (url.endsWith('/capabilities')) return json({ apiVersion: 1, serverId: id(2), name: 'Fixture', mediaTypes: ['music'], capabilities: ['device-sessions', ...(enabled ? ['music-requests'] : []), ...extraCapabilities] });
     if (url.endsWith('/sessions/enroll')) return json(token());
     if (url.endsWith('/sessions/refresh')) return json(token('isolated-renewed'));
     return handler(url, init);
@@ -173,4 +173,31 @@ test('expired request candidates give a refreshable error and feed detail stays 
   const f = await fixture(async () => json({ id: id(8), title: 'Publisher show' }));
   await f.client.requestCatalog(`/podcasts/feeds/${id(8)}`); assert.equal(f.calls.length, 1);
   await assert.rejects(f.client.requestCatalog(`/podcasts/feeds/${id(8)}/delete`), (error: SessionError) => error.code === 'invalid_response'); assert.equal(f.calls.length, 1);
+});
+test('album import review sends the displayed revision and ordered tracklist only for that decision', async () => {
+  const review = { id: id(5), revision: 'opaque:1', reason: 'missing_tracklist', expectedTracks: [], observedTracks: [],
+    actions: ['provide-tracklist', 'retry', 'future-action'] };
+  let value: unknown = review, status = 200;
+  const f = await fixture(async () => json(value, status), true, ['quarry-album-review']);
+  assert.deepEqual((await f.client.albumImportReview(id(5))).actions, ['provide-tracklist', 'retry']);
+  value = {...request, provider: 'quarry', kind: 'album', status: 'searching'};
+  await f.client.decideAlbumImportReview(id(5), review.revision, 'provide-tracklist', ['Intro', 'Interlude', 'Interlude']);
+  await f.client.decideAlbumImportReview(id(5), review.revision, 'retry');
+  assert.deepEqual(f.calls.map(c => new URL(c.url).pathname), Array(3).fill('/api/mobile/v1/music-requests/' + id(5) + '/review'));
+  assert.deepEqual(JSON.parse(f.calls[1]!.init.body as string), {revision:'opaque:1', action:'provide-tracklist', tracks:['Intro','Interlude','Interlude']});
+  assert.deepEqual(JSON.parse(f.calls[2]!.init.body as string), {revision:'opaque:1', action:'retry'});
+  for (const titles of [[], ['  '], ['Too\u0000short'], ['x'.repeat(301)], Array(257).fill('Song')]) {
+    await assert.rejects(f.client.decideAlbumImportReview(id(5), 'rev', 'provide-tracklist', titles), {code: 'invalid_response'});
+  }
+  await assert.rejects(f.client.decideAlbumImportReview(id(5), 'rev', 'accept-edition', ['One']), {code:'invalid_response'});
+  assert.equal(f.calls.length, 3);
+  status = 409; value = {errorCode:'review_changed'};
+  await assert.rejects(f.client.decideAlbumImportReview(id(5), review.revision, 'retry'), {code:'review_conflict'});
+  status = 200; value = {...review, id: id(88)};
+  await assert.rejects(f.client.albumImportReview(id(5)), {code:'invalid_response'});
+  value = {...review, observedTracks:['private\npath']};
+  await assert.rejects(f.client.albumImportReview(id(5)), {code:'invalid_response'});
+  const old = await fixture(async () => {throw Error('No review route on this server');});
+  await assert.rejects(old.client.albumImportReview(id(5)), {code:'incompatible'});
+  assert.equal(old.calls.length, 0);
 });

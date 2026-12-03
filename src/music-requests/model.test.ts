@@ -150,3 +150,15 @@ test('next discovery page preserves earlier results and cursor on error and neve
   assert.deepEqual(calls, [0, 20, 20]);
   assert.deepEqual(f.model.getSnapshot().search.items.map(i => i.candidateId), [id(1), id(25)]);
 });
+test('a stale list refresh preserves the confirmed decision and a request refresh keeps the other pages', async () => {
+  const old = request({status:'needs_review'}), other = request({id:id(90)});
+  const fresh = {...old, updatedUtc:'2026-11-20T17:10:00Z', status:'searching' as const};
+  const {model} = fixture({list:async () => ({items:[old, other]}), get:async () => fresh});
+  await model.loadRequests();
+  const earlier = model.loadRequests();
+  model.observeRequest(fresh);
+  await earlier;
+  assert.equal(model.getSnapshot().requests.find(row => row.id === old.id)?.status, 'searching');
+  await model.refreshRequest(old.id);
+  assert.equal(model.getSnapshot().requests.length, 2);
+});

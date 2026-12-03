@@ -7,11 +7,11 @@ import { discoveryRediscovery, HISTORY_PROFILE_CAPABILITY } from './discovery-wi
 import { SpokenPartUnavailable, type SpokenSelection } from './spoken';
 import { readArtworkCredit, type ArtworkCredit } from '../artwork/credit';
 import { DISCOVERY_CAPABILITY, DISCOVERY_PAGE_SIZE, MAX_DISCOVERY_PAGE_SIZE, MOOD_CAPABILITY, discoveryAcquisition, discoveryMood, discoveryPage, discoveryPlaylist, discoverySlot, discoverySuggestions, discoverySummary, discoveryWeek, moodIds, savedTracksId, validPlaylistId, type MixMood, type PlayableDiscoveryTrack } from './discovery-wire';
-import { parseRequestOptions, parseCandidatePage, parseCandidateItems, parseRequestPage, parseMusicRequest, validProvider, validKind } from '../music-requests/wire';
+import { parseAlbumReview, parseRequestOptions, parseCandidatePage, parseCandidateItems, parseRequestPage, parseMusicRequest, validProvider, validKind } from '../music-requests/wire';
 import { AudiobookRequestsClient } from '../audiobook-requests/client';
 import { admissionProblem } from '../music-requests/submission';
-import type { CandidatePage, MusicRequest, RequestKind, RequestOptions, RequestPage, RequestProvider } from '../music-requests/types';
-import { uuid, count, parsePage, parseId, parseSummary, parsePlaylist, validPlaylistEdit, parseHistory,
+import { albumReviewActions, ALBUM_REVIEW_CAPABILITY, validReviewTracks, type AlbumReviewAction, type CandidatePage, type MusicRequest, type RequestKind, type RequestOptions, type RequestPage, type RequestProvider } from '../music-requests/types';
+import { uuid, label, count, parsePage, parseId, parseSummary, parsePlaylist, validPlaylistEdit, parseHistory,
   parseBookmark, validBookmarkEdit, parseDownload, type Page, type Playlist, type PlaylistSummary,
   type PlaylistEdit, type MusicHistory, type Bookmark, type BookmarkEdit, type DownloadIdentity } from './collection-wire';
 import { progressPoint, validEntity, validWrite, type ListeningScope, type ProgressEntity, type ProgressPoint,
@@ -222,6 +222,7 @@ export class SessionClient {
     const deletingMedia = deletingTrack || deletingBook;
     const refusedCode = deletingBook ? 'book_not_deletable' : 'track_not_deletable';
     const review = path.startsWith(RECORDING_REVIEW_PATH + '/') || path.startsWith(RECORDING_REVIEW_PATH + '?');
+    const albumReview = /^\/music-requests\/[a-f0-9-]+\/review$/i.test(path);
     const approval = review && init.method === 'POST' && path.endsWith('/approve');
     const searching = review && /\/candidates(?:\?|$)/.test(path);
     // A whole book can require three 45-second torrent inventory reads during inspection.
@@ -248,6 +249,7 @@ export class SessionClient {
       if (missingTrack && !response.headers.get('content-type')?.includes('json')) throw new SessionError('deletion_unavailable');
       if (deletingMedia && response.ok && response.status !== 204) throw new SessionError('invalid_response');
       if (response.status === 403) throw new SessionError('access_denied');
+      if (albumReview && [404, 409].includes(response.status)) throw new SessionError('review_conflict');
       if (review && response.status === 404) throw new SessionError(path.startsWith(RECORDING_REVIEW_PATH + '?') ? 'review_unsupported' : 'review_not_found');
       const reviewConflict = review && response.status === 409;
       if (reviewConflict && !response.headers.get('content-type')?.includes('json')) throw new SessionError('review_conflict');
@@ -891,6 +893,23 @@ export class SessionClient {
     const result = this.parsed(parseMusicRequest, await this.accountRequest('music-requests', `/music-requests/${id}`));
     if (result.id.toLowerCase() !== id.toLowerCase()) throw new SessionError('invalid_response');
     return result;
+  }
+  async albumImportReview(id: string) {
+    this.requireCapability(ALBUM_REVIEW_CAPABILITY);
+    if (!uuid(id)) throw new SessionError('invalid_response');
+    const row = this.parsed(parseAlbumReview, await this.accountRequest('music-requests', `/music-requests/${id}/review`));
+    if (row.id.toLowerCase() !== id.toLowerCase()) throw new SessionError('invalid_response');
+    return row;
+  }
+  async decideAlbumImportReview(id: string, revision: string, action: AlbumReviewAction, tracks?: string[]): Promise<MusicRequest> {
+    this.requireCapability(ALBUM_REVIEW_CAPABILITY);
+    if (!uuid(id) || !label(revision, 512) || !revision.trim() || !albumReviewActions.includes(action)) throw new SessionError('invalid_response');
+    if (action === 'provide-tracklist' ? !validReviewTracks(tracks) : tracks !== undefined) throw new SessionError('invalid_response');
+    const row = this.parsed(parseMusicRequest, await this.accountRequest('music-requests', `/music-requests/${id}/review`, {
+      method: 'POST', body: JSON.stringify({ revision, action, ...(tracks ? { tracks } : {}) }),
+    }));
+    if (row.id.toLowerCase() !== id.toLowerCase() || row.provider !== 'quarry' || row.kind !== 'album') throw new SessionError('invalid_response');
+    return row;
   }
   async createMusicRequest(operationId: string, candidateId: string): Promise<MusicRequest> {
     if (!uuid(operationId) || !uuid(candidateId)) throw new SessionError('invalid_response');

@@ -9,6 +9,7 @@ import { MusicCatalogSearch } from './MusicCatalogSearch';
 import { CandidatePreview } from './CandidatePreview';
 import { DiscoveryArtwork, DiscoveryReleaseProfile, ArtistProfile } from './ArtistProfile';
 import { SongLookup } from './SongLookup';
+import { AlbumImportReview } from './AlbumImportReview';
 import { ArtistCatalog, type ArtistRoute } from './ArtistCatalog';
 import type { CatalogEntry } from '../session/catalog';
 import type { SongRelease } from '../metadata/provider';
@@ -128,8 +129,8 @@ function EnabledRequests({ actions, mode, query, onRequests, searchAttempt, albu
   const moreResults = () => { if (canPage) void model.search(provider.id, kind, searchTerm, true, releaseReview); };
   if (mode === 'requests') return <RequestQueue requests={state.requests} loading={state.requestsLoading}
     loaded={state.requestsLoaded} error={state.requestsError} hasMore={!!state.nextCursor}
-    refresh={() => void model.loadRequests()} more={() => void model.loadRequests(true)}
-    playbackButtons={playbackButtons} playError={playError} actions={actions} />;
+    refresh={() => void model.loadRequests()} refreshOne={id => void model.refreshRequest(id)} more={() => void model.loadRequests(true)}
+    playbackButtons={playbackButtons} playError={playError} actions={actions} onUpdate={model.observeRequest} />;
   const hideEmpty = !!(state.optionsLoading || state.optionsError || !state.options?.allowed || !provider || state.search.error);
   const prompt = !reviewed && query.trim().length < 2;
   const showSpinner = state.search.loading || !prompt && state.search.query !== searchTerm;
@@ -167,10 +168,10 @@ function EnabledRequests({ actions, mode, query, onRequests, searchAttempt, albu
 type QueueProps = {
   actions: MusicRequestActions;
   requests: MusicRequest[]; loading: boolean; loaded: boolean; error?: string; playError: boolean;
-  hasMore: boolean; refresh(): void; more(): void; playbackButtons(request: MusicRequest): React.ReactElement;
+  refreshOne(id: string): void; onUpdate(request: MusicRequest): void; hasMore: boolean; refresh(): void; more(): void; playbackButtons(request: MusicRequest): React.ReactElement;
 };
 
-function RequestQueue({ requests, loading, loaded, error, playError, hasMore, refresh, more, playbackButtons, actions }: QueueProps) {
+function RequestQueue({ requests, loading, loaded, error, playError, hasMore, refresh, refreshOne, more, playbackButtons, actions, onUpdate }: QueueProps) {
   const { colors } = useCadenceTheme();
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
@@ -213,7 +214,7 @@ function RequestQueue({ requests, loading, loaded, error, playError, hasMore, re
     {selected && details ? <MotionScene variant="push" animateOnMount destination={selected.id} style={styles.queueDetail}>
       <ScrollView key={selected.id} contentContainerStyle={styles.queueDetailBody}>
         {!wide && <View style={styles.queueHead}><IconButton name="back" label="Back to requests" onPress={() => setSelection(undefined)} />
-          <IconButton name="refresh" label="Refresh request status" onPress={refresh} disabled={loading} /></View>}
+          <IconButton name="refresh" label="Refresh request status" onPress={() => refreshOne(selected.id)} disabled={loading} /></View>}
         <View style={styles.identity}><Artwork title={selected.title} size={wide ? 84 : 78} kind="albums" entityId={selected.playable?.albumId}
           release={selected.artist ? {artist:selected.artist, title:selected.title} : undefined} />
           <View style={styles.copy}><Title style={styles.emptyTitle}>{selected.title}</Title><Label tone="secondary">{selected.artist}</Label></View></View>
@@ -222,11 +223,13 @@ function RequestQueue({ requests, loading, loaded, error, playError, hasMore, re
           <QueueEvent title="Requested" date={selected.createdUtc} icon="check" />
           <QueueEvent title={details.title} date={selected.updatedUtc} icon={selectedReady ? 'check' : attention ? 'info' : 'refresh'} active />
         </View>
-        {details.detail && <Notice message={details.detail} error={attention} />}
+        {selected.provider === 'quarry' && selected.kind === 'album' && selected.status === 'needs_review' && selected.errorCode === 'quarry_import_requires_review' ?
+          <AlbumImportReview key={selected.id} request={selected} actions={actions} onUpdate={onUpdate} /> :
+          details.detail && <Notice message={details.detail} error={attention} />}
         {selected.status === 'needs_review' && selected.kind === 'track' && selected.errorCode === 'whole_album_required' && selected.albumFallbackId &&
           <AlbumFallback key={selected.id} group={selected.albumFallbackId} actions={actions} refresh={refresh} />}
         {playError && <Notice error message="Playback could not start. Refresh the request to check its files." />}
-        {error && !wide && <Notice error message={error} action={refresh} actionLabel="Retry" />}
+        {error && !wide && <Notice error message={error} action={() => refreshOne(selected.id)} actionLabel="Retry" />}
         {selectedReady && playbackButtons(selected)}
         <CandidatePreview candidate={selected} />
       </ScrollView>

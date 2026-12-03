@@ -1,5 +1,5 @@
 import { uuid, label, count } from '../session/collection-wire';
-import { requestStatuses, type CandidatePage, type MusicCandidate, type MusicRequest, type RequestKind, type RequestOptions, type RequestPage, type RequestProvider, type RequestStatus } from './types';
+import { albumReviewActions, type AlbumReviewAction, type AlbumReview, requestStatuses, type CandidatePage, type MusicCandidate, type MusicRequest, type RequestKind, type RequestOptions, type RequestPage, type RequestProvider, type RequestStatus } from './types';
 const requireValue = (condition: unknown): void => { if (!condition) throw new Error('invalid_response'); };
 const record = (value: unknown): Record<string, unknown> => { requireValue(value && typeof value === 'object' && !Array.isArray(value)); return value as Record<string, unknown>; };
 export const validProvider = (value: unknown): value is RequestProvider => value === 'droppedneedle' || value === 'lidarr' || value === 'quarry';
@@ -71,4 +71,20 @@ export function parseRequestPage(value: unknown): RequestPage {
   requireValue(Array.isArray(raw.items) && raw.items.length <= 100 && (raw.nextCursor == null || uuid(raw.nextCursor)));
   const items = (raw.items as unknown[]).map(parseMusicRequest);
   return { items: unique(items, v => v.id.toLowerCase()), ...(raw.nextCursor == null ? {} : { nextCursor: raw.nextCursor as string }) };
+}
+
+export function parseAlbumReview(value: unknown): AlbumReview {
+  const raw = record(value);
+  requireValue(uuid(raw.id) && label(raw.revision, 512) && raw.revision.trim() &&
+    typeof raw.reason === 'string' && /^[a-z0-9_]{1,100}$/.test(raw.reason));
+  function tracks(value: unknown): string[] {
+    requireValue(Array.isArray(value) && value.length <= 512 && value.every(title => label(title, 500) && title.trim()));
+    return value as string[];
+  }
+  requireValue(Array.isArray(raw.actions) && raw.actions.length <= 16 && raw.actions.every(action => label(action, 64)));
+  const actions = (raw.actions as string[]).filter((action): action is AlbumReviewAction => albumReviewActions.includes(action as AlbumReviewAction));
+  const observedTracks = tracks(raw.observedTracks);
+  requireValue(!actions.includes('accept-edition') || observedTracks.length > 0);
+  return { id: raw.id as string, revision: raw.revision as string, reason: raw.reason as string,
+    expectedTracks: tracks(raw.expectedTracks), observedTracks, actions: unique(actions, action => action) };
 }

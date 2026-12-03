@@ -16,6 +16,20 @@ export interface MusicRequest {
   createdUtc: string; updatedUtc: string; errorCode?: string; albumFallbackId?: string;
   playable?: { albumId?: string; tracks: { trackId: string; assetId: string }[] };
 }
+export const ALBUM_REVIEW_CAPABILITY = 'quarry-album-review';
+export const albumReviewActions = ['retry', 'accept-edition', 'provide-tracklist', 'dismiss'] as const;
+export type AlbumReviewAction = typeof albumReviewActions[number];
+export interface AlbumReview {
+  id: string; revision: string; reason: string; expectedTracks: string[]; observedTracks: string[]; actions: AlbumReviewAction[];
+}
+export function validReviewTracks(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length >= 1 && value.length <= 256 && value.every(
+    title => typeof title === 'string' && title.length > 0 && title.length <= 300 && title === title.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(title));
+}
+export interface AlbumReviewApi {
+  get(id: string): Promise<AlbumReview>;
+  decide(id: string, revision: string, action: AlbumReviewAction, tracks?: string[]): Promise<MusicRequest>;
+}
 export interface RequestPage { items: MusicRequest[]; nextCursor?: string }
 export interface MusicRequestActions {
   /** Stable server/library/principal/device scope; no token or other credentials. */
@@ -27,6 +41,7 @@ export interface MusicRequestActions {
   get(id: string): Promise<MusicRequest>;
   create(operationId: string, candidateId: string): Promise<MusicRequest>;
   onPlayReady(request: MusicRequest, startIndex?: number): Promise<void>;
+  albumReview?: AlbumReviewApi;
   checkServer?(): void | Promise<void>;
 }
 export const requestStatusLabels: Readonly<Record<RequestStatus, string>> = {

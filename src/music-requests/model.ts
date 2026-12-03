@@ -105,12 +105,27 @@ export class MusicRequestsModel {
   }
   clearSearch() { this.epoch++; this.publish({ ...this.state, submitError: undefined, search: emptySearch() }); }
   private merge(requests: MusicRequest[], replace = false) {
-    const entries = new Map((replace ? [] : this.state.requests).map(item => [item.id, item]));
+    const previousRows = new Map(this.state.requests.map(item => [item.id, item]));
+    const entries = replace ? new Map<string, MusicRequest>() : new Map(previousRows);
     for (const item of requests) {
-      const previous = entries.get(item.id);
-      if (!previous || Date.parse(item.updatedUtc) >= Date.parse(previous.updatedUtc)) entries.set(item.id, item);
+      const previous = previousRows.get(item.id);
+      entries.set(item.id, previous && Date.parse(previous.updatedUtc) > Date.parse(item.updatedUtc) ? previous : item);
     }
     return [...entries.values()].sort((a, b) => Date.parse(b.createdUtc) - Date.parse(a.createdUtc) || a.id.localeCompare(b.id));
+  }
+  observeRequest = (request: MusicRequest) => {
+    if (this.alive) this.publish({ ...this.state, requests: this.merge([request]) });
+  };
+  async refreshRequest(id: string) {
+    if (!this.alive || !this.actions.enabled || this.state.requestsLoading) return;
+    const lifetime = this.lifetime;
+    this.publish({ ...this.state, requestsLoading: true, requestsError: undefined });
+    try {
+      const row = await this.actions.get(id);
+      if (lifetime === this.lifetime) this.publish({ ...this.state, requests: this.merge([row]), requestsLoading: false });
+    } catch {
+      if (lifetime === this.lifetime) this.publish({ ...this.state, requestsLoading: false, requestsError: 'Request status could not be refreshed.' });
+    }
   }
   async loadRequests(more = false) {
     if (!this.alive || !this.actions.enabled || this.state.requestsLoading || more && !this.state.nextCursor) return;
