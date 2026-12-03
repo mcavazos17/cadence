@@ -45,8 +45,8 @@ function bounds(ref: CoverOrigin['anchor']): Promise<Rect | undefined> {
 
 function nextFrame() { return new Promise<void>(resolve => requestAnimationFrame(() => resolve())); }
 
-export function BookCoverRoute({ source, actions, onClose }: {
-  source: CoverOrigin; actions: SpokenBrowserActions; onClose: () => void;
+export function BookCoverRoute({ source, actions, onClose, animateBackdrop = true }: {
+  source: CoverOrigin; actions: SpokenBrowserActions; onClose: () => void; animateBackdrop?: boolean;
 }) {
   const { colors, reducedMotion } = useCadenceTheme();
   const insets = useSafeAreaInsets();
@@ -153,7 +153,7 @@ export function BookCoverRoute({ source, actions, onClose }: {
   const jacketWidth = path?.detail.width ?? Math.min(244, Math.round(width * .54));
   const jacketHeight = path?.detail.height ?? jacketWidth * 1.04;
   return <View ref={root} collapsable={false} accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.route]} {...edge.panHandlers}>
-    <Animated.View style={[StyleSheet.absoluteFill, {opacity:fade, backgroundColor:colors.background}]}><MidnightBackdrop /></Animated.View>
+    <Animated.View style={[StyleSheet.absoluteFill, {opacity:fade, backgroundColor:colors.background}]}><MidnightBackdrop animate={animateBackdrop} /></Animated.View>
     <Animated.View style={[styles.page, {paddingTop:insets.top, paddingBottom:insets.bottom, paddingLeft:insets.left, paddingRight:insets.right, opacity:fade},
       path && {transform:[{translateX:interpolate(Math.min(88, width * .22), 0)}]}]}>
       <SpokenBrowser kind="books" actions={actions} spotlight={{item:source.item, uri:jacket, anchor:target, hideJacket:!!path, onBack:goBack}} />

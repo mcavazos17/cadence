@@ -288,9 +288,10 @@ export function ProofScreen(props: ProofScreenProps) {
   const artistDetail = section === 'library' && !mixed && libraryKind === 'music' && props.browser?.snapshot.scope.kind === 'artistTracks';
   const showLibrary = props.connection.phase === 'connected'
     || (props.connection.phase !== 'approval' && (props.catalog.tracks.length > 0 || !!props.catalog.recentListens?.length || !!current));
+  const animateBackdrop = focused && !playerOpen && !activeBookRoute;
 
   if (props.connection.phase === 'restoring') return <View style={screenStyle}>
-    <CadenceBackdrop />
+    <CadenceBackdrop animate={focused} />
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
     <View style={[styles.brandBar, { borderBottomColor: colors.border }]}><View style={styles.brand}>
       <CadenceMark size={24} color="#F68A2F" /><Label style={styles.brandName}>Cadence</Label>
@@ -300,13 +301,14 @@ export function ProofScreen(props: ProofScreenProps) {
   </View>;
 
   if (!showLibrary) return <View style={screenStyle}>
-    <CadenceBackdrop />
+    <CadenceBackdrop animate={focused} />
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
     <ConnectionForm connection={props.connection} onConnect={url => run(() => props.onConnect(url))} onEnroll={(code, name) => run(() => props.onEnroll(code, name))} onCancelApproval={() => run(props.onDisconnect)} onDiscoverPodcasts={props.onDiscoverPodcasts} onDownloads={props.downloads?.open} actionError={actionError} />
   </View>;
 
   return <View style={screenStyle}>
-    {!tool && (libraryBookOpen || (section === 'home' && props.catalog.recentListens?.length)) ? <MidnightBackdrop /> : <CadenceBackdrop />}
+    {!tool && (libraryBookOpen || (section === 'home' && props.catalog.recentListens?.length))
+      ? <MidnightBackdrop animate={animateBackdrop} /> : <CadenceBackdrop animate={animateBackdrop} />}
     {props.browser?.musicRequests?.scopeKey && props.onPlayImported && props.onViewImported ? <SharedMusic
       key={props.browser.musicRequests.scopeKey} scope={props.browser.musicRequests.scopeKey} refresh={refresh}
       manualVideoUrl={manualImport?.scope === importScope ? manualImport?.url : undefined}
@@ -391,7 +393,7 @@ export function ProofScreen(props: ProofScreenProps) {
     </View> : <LiveMiniPlayer expanded={expanded} commands={commands} onExpand={() => setPlayerOpen(true)} />}
     <CadenceTabBar value={tab} onChange={changeTab} />
     </View>
-    {activeBookRoute && props.spoken && <BookCoverRoute source={activeBookRoute.source} onClose={() => setBookRoute(undefined)}
+    {activeBookRoute && props.spoken && <BookCoverRoute source={activeBookRoute.source} animateBackdrop={focused && !playerOpen} onClose={() => setBookRoute(undefined)}
       actions={{...props.spoken,
         play: async selection => {
           await props.spoken!.play(selection);

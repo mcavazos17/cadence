@@ -196,8 +196,9 @@ export function PlayerPanel({ snapshot, commands, onCredit, onDownload, onSave, 
   const identity = <><Title style={styles.trackTitle}>{copy.title}</Title><Label tone="secondary" style={styles.artist}>{copy.subtitle}</Label></>;
 
   return <View style={[styles.player, { backgroundColor: colors.background }]} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-    <MidnightBackdrop />
-    {!solidSurfaces && !isBook && backdrop?.key === artKey && <ArtworkAtmosphere uri={backdrop.uri} />}
+    <MidnightBackdrop>
+      {!solidSurfaces && !isBook && backdrop?.key === artKey && <ArtworkAtmosphere uri={backdrop.uri} />}
+    </MidnightBackdrop>
     <View style={styles.playerHeader}>
       {onClose ? <IconButton name="down" label="Close player" onPress={onClose} /> : null}
       <View style={styles.headerSpace} /><CastOutputButton />

@@ -76,7 +76,7 @@ export function ResumeSpotlight({ item, onPlay, onOpenBook, onShowRecent }: { it
   </View>;
   return <View style={styles.hero}>
     <View style={{ alignSelf: 'center' }}>{artwork}</View>
-    <View style={[glass.panel, styles.heroCopy]}>
+    <View style={[glass.panel, styles.heroCopy, item.mediaKind === 'music' && styles.musicCaption]}>
       <View style={styles.eyebrow}><Label tone="secondary" style={styles.subtitle}>Recently played</Label>{seeAll}</View>
       <View style={styles.caption}>
         <View style={styles.copy}>
@@ -101,6 +101,7 @@ const styles = StyleSheet.create({
   resumeBook: { width: '100%', maxWidth: 240, alignSelf: 'flex-start', minHeight: 46, borderRadius: 24, marginTop: 6, paddingHorizontal: 10, paddingVertical: 6, gap: 7, flexDirection: 'row', alignItems:'center', justifyContent:'center' },
   hero: {paddingTop: 16},
   heroCopy: { marginTop: 0, padding: 16, gap: 7, borderRadius: 18 },
+  musicCaption: { marginTop: 16 },
   eyebrow: {flexDirection:'row', justifyContent:'space-between', gap:8, alignItems:'center'},
   caption: {flexDirection:'row',alignItems:'center',gap:12},
   heroTitle: {fontSize: 24, lineHeight: 29, fontWeight: '700', letterSpacing: -.55},
