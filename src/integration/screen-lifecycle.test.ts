@@ -9,6 +9,7 @@ import type { MediaQueueItem, PlaybackSnapshot } from '../contracts/playback';
 import { CatalogPager, parseCatalogPage, musicCreditDestination } from '../session/catalog';
 import { mergeRecentListens, resumeRecentSpoken } from '../listening/recent';
 import { MusicHistoryRecorder, recentPlayableMusic } from '../session/music-history';
+import { ALBUM_REVIEW_CAPABILITY } from '../music-requests/types';
 import { OfflineRequestGate, parseOfflineRequest } from '../listening/offline-request';
 import { OfflineSpokenError, type OfflineSpokenPlan } from '../listening/offline-spoken';
 import { DownloadError } from '../offline/model';
@@ -158,6 +159,7 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
       enqueueAsset: async (part: unknown) => { offlineCalls.assets.push(part); }, enqueueEpisode: async (episode: unknown) => { offlineCalls.episodes.push(episode); } } },
     '../src/playback': { playback, usePlayback: () => snapshot },
     '../src/session/native': { session },
+    '../src/music-requests/types': { ALBUM_REVIEW_CAPABILITY },
     '../src/session/client': { SessionError, trackItem },
     '../src/session/catalog': { CatalogPager, parseCatalogPage, musicCreditDestination },
     '../src/ui/ProofScreen': { ProofScreen: () => undefined },
