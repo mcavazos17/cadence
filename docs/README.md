@@ -1,5 +1,9 @@
 # Cadence mobile: implementation handoff
 
+**Android build 60.** In **More → Requests**, open a Quarry album that needs a track list. Cadence looks up matching Apple Music releases by artist and album. Preview the edition and tap **Confirm and use this track list** to send its ordered titles to the saved request. Manual entry is available when the directory has no complete match.
+
+On an artist page, **Albums** shows the album covers inline. Opening a library album and going back returns to the artist’s Albums tab. Home adds space beneath the latest song’s artwork. The background light moves gently and stays still with **Reduce motion** enabled. **More → Appearance → App icon** offers Original, Groove, Tide and Orchid on Android. The gear on the connection screen also opens Appearance before pairing.
+
 **Torrent-aware server deletion.** Open a song’s library actions, an audiobook’s **⋯** menu, or **Playback settings** in the full player. When a torrent is using the song or any part of the audiobook for seeding, Cadence shows an accessible explanation. An eligible item offers **Delete from server…** followed by a confirmation naming the song or whole book. Whole-book deletion removes the book, its chapters, bookmarks, listening positions and audio files used only by that book. The server keeps audio files used by another library item. Both media types require a connected server advertising `torrent-protected-deletion` and an owner grant for this device. Downloaded audio on the phone can still be managed separately from Downloads.
 
 **Android build 55.** Opening a song’s actions checks its deletion eligibility with Cadence Server. Songs from protected library folders show “Stored in your read-only music library.” The permanent deletion action requires a positive result for that song and device.
