@@ -303,7 +303,9 @@ export function ProofScreen(props: ProofScreenProps) {
   if (!showLibrary) return <View style={screenStyle}>
     <CadenceBackdrop animate={focused} />
     <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
-    <ConnectionForm connection={props.connection} onConnect={url => run(() => props.onConnect(url))} onEnroll={(code, name) => run(() => props.onEnroll(code, name))} onCancelApproval={() => run(props.onDisconnect)} onDiscoverPodcasts={props.onDiscoverPodcasts} onDownloads={props.downloads?.open} actionError={actionError} />
+    <ConnectionForm connection={props.connection} onConnect={url => run(() => props.onConnect(url))} onEnroll={(code, name) => run(() => props.onEnroll(code, name))} onCancelApproval={() => run(props.onDisconnect)} onDiscoverPodcasts={props.onDiscoverPodcasts} onDownloads={props.downloads?.open} actionError={actionError}>
+      <ThemePicker preference={props.themePreference} onChange={value => void run(() => props.onThemePreferenceChange(value))} />
+    </ConnectionForm>
   </View>;
 
   return <View style={screenStyle}>
@@ -424,11 +426,12 @@ export function ProofScreen(props: ProofScreenProps) {
   </View>;
 }
 
-function ConnectionForm({ connection, onConnect, onEnroll, onCancelApproval, onDownloads, onDiscoverPodcasts, actionError }: {
+function ConnectionForm({ children, connection, onConnect, onEnroll, onCancelApproval, onDownloads, onDiscoverPodcasts, actionError }: React.PropsWithChildren<{
   connection: ProofScreenProps['connection']; onConnect: (url: string) => ActionResult;
   onEnroll: (code: string, name: string) => ActionResult; onCancelApproval: () => ActionResult; onDownloads?: () => void; onDiscoverPodcasts?: () => void; actionError?: string;
-}) {
+}>) {
   const { colors } = useCadenceTheme();
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [url, setUrl] = useState(connection.serverUrl || 'https://cadence.michaelcav.com');
   const [code, setCode] = useState('');
   const [deviceName, setDeviceName] = useState(connection.deviceName || 'My phone');
@@ -458,7 +461,10 @@ function ConnectionForm({ connection, onConnect, onEnroll, onCancelApproval, onD
 
   return <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.connectionScroll}>
-      <View style={styles.formBrand}><CadenceMark color={colors.accent} /><Label style={styles.brandName}>Cadence</Label></View>
+      <View style={styles.menuTitle}>
+        <View style={styles.formBrand}><CadenceMark color={colors.accent} /><Label style={styles.brandName}>Cadence</Label></View>
+        <IconButton name="settings" label="Appearance settings" onPress={() => setAppearanceOpen(true)} />
+      </View>
       <View style={styles.connectionHero}>
         {approval ? <Icon name="lock" color={colors.accent} size={48} /> : <CadenceMark color={colors.accent} size={62} />}
         <Title style={styles.connectionTitle}>{approval ? 'Make yourself at home.' : 'Your library.\nWherever you are.'}</Title>
@@ -484,6 +490,12 @@ function ConnectionForm({ connection, onConnect, onEnroll, onCancelApproval, onD
       {onDownloads ? <ActionButton label="Open Downloads" icon="download" secondary onPress={onDownloads} style={styles.changeServer} /> : null}
       {__DEV__ ? <Label tone="secondary" style={styles.development}>Development build · Music playback testing</Label> : null}
     </ScrollView>
+    <GlassSheet visible={appearanceOpen} onRequestClose={() => setAppearanceOpen(false)} accessibilityLabel="Dismiss appearance settings">
+      <SheetScrollView contentContainerStyle={styles.pasteContent}>
+        <View style={styles.menuTitle}><Title>Appearance</Title><IconButton name="close" label="Close appearance settings" onPress={() => setAppearanceOpen(false)} /></View>
+        {children}
+      </SheetScrollView>
+    </GlassSheet>
   </KeyboardAvoidingView>;
 }
 
