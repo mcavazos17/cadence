@@ -99,6 +99,29 @@ test('songs and whole books explain seeding, keep ordinary actions, and announce
     blocked(); assert.equal(calls,1);
   }
 });
+test('book deletion explains pending checks, device grants, connection failures and unavailable servers', async () => {
+  for (const [code, copy] of [
+    ['music_deletion_denied','doesn’t have permission'], ['incompatible','unavailable on this server'],
+    ['network','Couldn’t reach Cadence Server'], ['approval_required','Reconnect this device'],
+    ['unavailable','couldn’t verify that this audiobook'],
+  ] as const) {
+    const f=fixture('./DeleteTrackAction.tsx','DeleteTrackAction');
+    let checked=0, removed=0;
+    const props={book:true,track:{id:id(5),title:'Morning Star'},deletion:{
+      eligibility:async () => { if (++checked > 1) return 'deletable'; if (code==='unavailable') return code; throw new SessionError(code); },
+      remove:async () => {removed++;},
+    },onDone:()=>{}};
+    const pending=f.render(props);
+    find(pending,p=>typeof p.children==='string' && p.children.startsWith('Checking whether this audiobook'));
+    await tick();
+    const blocked=f.render(props);
+    find(blocked,p=>typeof p.children==='string' && p.children.includes(copy));
+    assert.equal(walk(blocked).some(n=>n.props?.accessibilityLabel==='Delete from server…'),false);
+    find(blocked,p=>p.label==='Check again').props.onPress();
+    f.render(props); await tick();
+    find(f.render(props),p=>p.accessibilityLabel==='Delete from server…'); assert.equal(removed,0);
+  }
+});
 test('late eligibility, unavailable responses and refused deletes cannot enable a stale destructive action', async () => {
   const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
   let done!: (status: string) => void; let mutations=0;

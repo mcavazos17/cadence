@@ -43,6 +43,11 @@ const requestApi = {
   create: session.createMusicRequest.bind(session),
   get: session.musicRequest.bind(session),
 };
+const supportsProtectedDeletion = () => {
+  const capabilities = session.capabilities;
+  return ['music-deletion', 'music-deletion-eligibility', 'torrent-protected-deletion'].every(capability => capabilities.includes(capability));
+};
+
 export default function Cadence() {
   const snapshot = usePlayback('browse');
   const [connection, setConnection] = useState<ProofScreenProps['connection']>({ phase: 'restoring' });
@@ -485,11 +490,17 @@ export default function Cadence() {
   }, [checkDeletionSession]);
   const bookEligibility = useCallback(async (id: string) => {
     checkDeletionSession();
+    // Recheck a cached capability list when the user opens this book's options after a server upgrade.
+    // The authenticated per-book lookup independently checks the current device grant.
+    if (!supportsProtectedDeletion()) {
+      await session.refreshCapabilities();
+      checkDeletionSession();
+    }
     const status = await session.bookDeletionEligibility(id);
     checkDeletionSession();
     return status;
   }, [checkDeletionSession]);
-  const deletionEnabled = !!scopeKey && ['music-deletion', 'music-deletion-eligibility', 'torrent-protected-deletion'].every(capability => session.capabilities.includes(capability));
+  const deletionEnabled = !!scopeKey && supportsProtectedDeletion();
   async function removeMedia(kind: 'music' | 'audiobook', id: string) {
     checkDeletionSession();
     if (kind === 'music') await session.deleteMusicTrack(id);
@@ -515,7 +526,7 @@ export default function Cadence() {
     }
   }
   const musicDeletion = deletionEnabled ? { eligibility, remove: (id: string) => removeMedia('music', id) } : undefined;
-  const bookDeletion = deletionEnabled ? { eligibility: bookEligibility, remove: (id: string) => removeMedia('audiobook', id) } : undefined;
+  const bookDeletion = scopeKey ? { eligibility: bookEligibility, remove: (id: string) => removeMedia('audiobook', id) } : undefined;
   return <ProofScreen libraryScope={scopeKey} renderTool={(page, close, open, trackId) => {
     if (page === 'downloads') return <DownloadsScreen embedded onBack={close} />;
     if (page === 'saved') return <SavedPane embedded target={trackId} onBack={close} onImports={() => open('imports')} />;

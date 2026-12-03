@@ -180,7 +180,7 @@ test('actual book chapters and downloads keep ordered parts, author and true fin
   screen = f.render(); list = find(screen, p => p.numColumns !== undefined);
   assert.equal(list.props!.data.length, 3);
   assert.equal(walk(screen).some(node => node.type === 'DeleteTrackAction'),false);
-  find(screen, p => p.label === 'Actions for The crossing').props!.onPress();
+  find(screen, p => p.label === 'Server deletion options').props!.onPress();
   const deletion = find(f.render(),p => p.deletion === bookDeletion).props!;
   assert.equal(deletion.book,true); assert.equal(deletion.track.id,book); assert.equal(deletion.track.title,'The crossing');
   deletion.onCancel(); assert.equal(walk(f.render()).some(node => node.type === 'DeleteTrackAction'),false);
@@ -305,6 +305,32 @@ test('opening a recent jacket fetches that book directly, leads with its current
   assert.equal(closed, true); assert.equal(plays.length, 0);
 });
 
+test('Home and library book details offer a labeled server management entry with verified book identity', async () => {
+  const deletion = { eligibility: async () => 'deletable' as const, remove: async () => assert.fail('opening options cannot delete') };
+  const oldBook = { ...recentBook, id:part, progressKind:undefined, artworkRef:{kind:'books' as const,id:book} };
+  for (const item of [recentBook, oldBook]) {
+    const paths:string[] = [];
+    const f = fixture('books', {capabilities:['spoken-collections'],bookDeletion:deletion,play:async () => {},
+      request:async path => {paths.push(path); return bookDetail;},
+    }, true, {...spotlight(),item});
+    f.render(); await tick();
+    assert.deepEqual(paths,['/spoken/books/'+book]);
+    const screen=f.render();
+    assert.equal(walk(screen).some(n=>n.type==='DeleteTrackAction'),false);
+    find(screen,p=>p.label==='Server deletion options').props!.onPress();
+    const control=find(f.render(),p=>p.deletion===deletion).props!;
+    assert.equal(control.book,true); assert.equal(control.track.id,book);
+  }
+});
+test('an unlinked download explains server deletion without using its local part ID for a server lookup', async () => {
+  const f=fixture('books',{capabilities:['spoken-collections'],request:async()=>assert.fail('unlinked download'),play:async()=>{},
+    bookDeletion:{eligibility:async()=>assert.fail('unlinked book inspection'),remove:async()=>assert.fail('unlinked book removal')},
+  },true,{...spotlight(),item:{...recentBook,id:part,progressKind:undefined}});
+  f.render(); await tick();
+  find(f.render(),p=>p.label==='Server deletion options').props!.onPress();
+  const opened=f.render(); assert.equal(walk(opened).some(n=>n.type==='DeleteTrackAction'),false);
+  find(opened,p=>typeof p.children==='string' && p.children.includes('isn’t linked to a server audiobook'));
+});
 test('offline recent detail uses saved chapters, seeks the downloaded part, and can resume an older download without metadata', async () => {
   const pages = [spoken.parseSpoken(bookDetail, {kind:'book', id:book}), undefined];
   for (const page of pages) {
@@ -319,6 +345,10 @@ test('offline recent detail uses saved chapters, seeks the downloaded part, and 
     f.render(); await tick();
     const tree = f.render();
     assert.deepEqual(reads, [book]);
+    find(tree, p => p.label === 'Server deletion options').props!.onPress();
+    find(f.render(),p=>typeof p.children==='string' && p.children.startsWith('Connect to Cadence Server to check deletion'));
+    assert.equal(walk(f.render()).some(n=>n.type==='DeleteTrackAction'),false);
+    find(f.render(),p=>p.label==='Close').props!.onPress();
     if (page) {
       const list = find(tree, p => p.numColumns !== undefined).props!;
       const chapter = find(list.renderItem({ item:list.data[0] }), p => p.accessibilityLabel === 'Play Arrival').props!;

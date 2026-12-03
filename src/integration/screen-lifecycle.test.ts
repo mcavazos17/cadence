@@ -205,6 +205,26 @@ test('only an accepted delete refreshes the library and a retained confirmation 
   await assert.rejects(action.remove(idA), { code: 'superseded' }); assert.equal(attempts, 1);
 });
 
+test('opening book options discovers a server upgrade and requests the current device grant on the selected book', async () => {
+  const capabilities=['device-sessions','spoken-collections'];
+  const f=harness(capabilities);
+  await f.start(); await f.enroll(originA); await f.settle();
+  const options=f.render().spoken!.bookDeletion!;
+  const checks=() => f.requests.filter(url=>url.pathname.endsWith('/deletion-eligibility')).length;
+  assert.equal(checks(),0);
+  await assert.rejects(options.eligibility(idA),{code:'incompatible'}); assert.equal(checks(),0);
+  capabilities.push('music-deletion','music-deletion-eligibility','torrent-protected-deletion');
+  let granted=false;
+  f.handlers.set('/books/'+idA+'/deletion-eligibility',async (_url, init) => {
+    assert.equal(init.method,undefined);
+    return granted ? json({status:'deletable'}) : json({errorCode:'music_deletion_denied'},403);
+  });
+  await assert.rejects(options.eligibility(idA),{code:'music_deletion_denied'}); assert.equal(checks(),1);
+  granted=true;
+  assert.equal(await options.eligibility(idA),'deletable'); assert.equal(checks(),2);
+  assert.deepEqual(f.deletionCalls,[]);
+});
+
 test('whole-book deletion leaves local state intact if a part starts seeding and evicts only the confirmed book', async () => {
   const f = harness(['device-sessions','music-deletion','music-deletion-eligibility','torrent-protected-deletion']);
   await f.start(); await f.enroll(originA); await f.settle();
