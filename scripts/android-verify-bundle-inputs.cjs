@@ -42,7 +42,7 @@ const required = [
   'app/_layout.tsx', 'src/ui/Motion.tsx', 'src/ui/theme.tsx',
   'src/music-requests/model.ts', 'src/music-requests/wire.ts', 'src/music-requests/types.ts', 'src/ui/MusicRequestsPanel.tsx',
   'src/ui/AlbumImportReview.tsx', 'src/discovery/album-editions.ts',
-  'src/ui/AmbientLight.tsx', 'src/ui/ArtistAlbumTile.tsx', 'src/ui/layout.ts', 'src/ui/LauncherIconPicker.tsx',
+  'src/ui/AmbientLight.tsx', 'src/ui/ArtistAlbumTile.tsx', 'src/ui/layout.ts', 'src/ui/LauncherIconPicker.tsx', 'assets/launcher-icons.json',
   'src/ui/CandidatePreview.tsx', 'src/ui/SongLookup.tsx', 'src/music-requests/previews.ts', 'src/discovery/apple-directory.ts',
   'src/ui/DeezerPreviewPlayer.tsx', 'src/music-requests/preview-player.ts', 'src/discovery/public-directory.ts',
   'src/ui/ArtistCatalog.tsx', 'src/ui/SelectedReleases.tsx', 'src/music-requests/selected-releases.ts',
