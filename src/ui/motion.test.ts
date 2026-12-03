@@ -380,7 +380,7 @@ test('motion and appearance choices persist independently while old reads are ou
     useEffect: (effect: () => void) => {const i = cursor++; if (!slots[i]) {slots[i] = true; effect();}},
     useState: (initial: any) => {const i = cursor++; return [slots[i] ??= initial, (next: any) => { slots[i] = next; }];},
   };
-  const mod = load('./AppearancePreferences.tsx', {react, './theme': {CadenceThemeProvider: 'theme'}, './palettes': {validTheme},
+  const mod = load('./AppearancePreferences.tsx', {react, 'react-native':{Platform:{OS:'android'}}, expo:{requireOptionalNativeModule:()=>null}, './theme': {CadenceThemeProvider: 'theme'}, './palettes': {validTheme},
     'expo-secure-store': {getItemAsync: (key: string) => new Promise(resolve => pending.set(key, resolve)),
       setItemAsync: async (key: string, value: string) => {writes.set(key, value);} },
   });

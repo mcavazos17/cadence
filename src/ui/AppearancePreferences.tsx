@@ -1,7 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo';
 import * as SecureStore from 'expo-secure-store';
 import { CadenceThemeProvider } from './theme';
 import { validTheme, type ThemePreference } from './palettes';
+
+interface LauncherModule {
+  getIcon(): Promise<string | null>;
+  setIcon(id: string): Promise<string>;
+}
+export const launcherIconPreference = Platform.OS === 'android'
+  ? requireOptionalNativeModule<LauncherModule>('CadenceLauncher') : null;
 
 interface PreferenceState {
   theme: ThemePreference; setTheme: (value: ThemePreference) => Promise<void>;

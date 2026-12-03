@@ -3,6 +3,7 @@ import { StyleSheet, Switch, View } from 'react-native';
 import { useAppearancePreference } from './AppearancePreferences';
 import { Label, Notice } from './components';
 import { Icon } from './Icons';
+import { LauncherIconPicker } from './LauncherIconPicker';
 import { MotionPressable, MotionScene, MotionSelection } from './Motion';
 import { palettes, themeChoices, type ThemePreference } from './palettes';
 import { useCadenceTheme } from './theme';
@@ -48,6 +49,7 @@ export function ThemePicker({ preference, onChange }: { preference: ThemePrefere
           void setReduceMotion(value).catch(() => setWriteError(true));
         }} />
     </View>
+    <LauncherIconPicker />
     {writeError && <Notice error message="This motion preference could not be saved for next time." />}
   </View>;
 }

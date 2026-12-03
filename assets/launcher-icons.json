@@ -1,0 +1,6 @@
+[
+  { "id": "Pulse", "name": "Original", "ink": "#112F33", "start": "#FFAB78", "end": "#FFAB78" },
+  { "id": "Groove", "name": "Groove", "ink": "#FFC68E", "start": "#32303E", "end": "#101018", "grooves": "#4F4958" },
+  { "id": "Tide", "name": "Tide", "ink": "#CCFFF2", "start": "#187D82", "end": "#043B56" },
+  { "id": "Orchid", "name": "Orchid", "ink": "#44244F", "start": "#FAD8DC", "end": "#BD9CE8" }
+]
