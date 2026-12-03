@@ -11,7 +11,6 @@ import { ActionButton, durationLabel, IconButton, Label, Notice, SectionHeading,
 import { Icon } from './Icons';
 import type { BookSpotlight } from './BookCoverRoute';
 import { ListenArtwork } from './ListeningShelf';
-import { MidnightBackdrop } from './MidnightBackdrop';
 import { glassMaterial } from './glass';
 import { MotionPressable, MotionScene } from './Motion';
 import { useCadenceTheme } from './theme';
@@ -25,6 +24,8 @@ import type { AudiobookRequestsClient } from '../audiobook-requests/client';
 import { PodcastLanding, type PodcastLandingProps } from './PodcastLanding';
 import { PodcastLandingData } from './podcast-landing-data';
 import { bookProgress, entryEntity, listeningLabel, matchesSpokenFilter, plainDescription, progressKey, rankResumeBooks, spokenTime, SpokenProgressReader, type SpokenFilter } from './spoken-presentation';
+
+export type SpokenDestination = 'shelf' | 'book' | 'detail';
 
 export interface SpokenBrowserActions {
   bookDeletion?: MusicDeletion;
@@ -51,7 +52,7 @@ const isShelfScope = (scope: SpokenScope) => ['books', 'shows', 'feeds'].include
 const booksScope: SpokenScope = {kind:'books'};
 const published = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : undefined;
 
-export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetailChange, onExitRequests, openEntry, searchSignal = 0, requestsSignal = 0 }: { kind: 'books' | 'podcasts'; actions: SpokenBrowserActions; spotlight?: BookSpotlight; active?: boolean; openEntry?: { entry: SpokenEntry }; searchSignal?: number; requestsSignal?: number; onExitRequests?: (openedBook: boolean) => void; onDetailChange?: (kind: 'books' | 'podcasts', detail: boolean) => void }) {
+export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetailChange, onExitRequests, openEntry, searchSignal = 0, requestsSignal = 0 }: { kind: 'books' | 'podcasts'; actions: SpokenBrowserActions; spotlight?: BookSpotlight; active?: boolean; openEntry?: { entry: SpokenEntry }; searchSignal?: number; requestsSignal?: number; onExitRequests?: (openedBook: boolean) => void; onDetailChange?: (kind: 'books' | 'podcasts', destination: SpokenDestination) => void }) {
   const { colors, appearance, solidSurfaces } = useCadenceTheme(), { width, fontScale } = useWindowDimensions();
   const glass = glassMaterial(colors, appearance, solidSurfaces);
   const imported = actions.capabilities.includes('spoken-collections'), rss = actions.capabilities.includes('podcast-rss');
@@ -113,7 +114,9 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
   const latest = useRef({ scope: state.scope, canReadProgress }); latest.current = { scope: state.scope, canReadProgress: active && canReadProgress };
   const shelf = isShelfScope(state.scope) && !episode;
   const detailVisible = searchingLibrary || directoryOpen || !shelf || help || !!requestingBook || !!chapterPart;
-  useEffect(() => { onDetailChange?.(kind, detailVisible); }, [kind, detailVisible, onDetailChange]);
+  const bookVisible = supported && state.scope.kind === 'book' && !searchingLibrary && !requestingBook && !help;
+  const destination: SpokenDestination = bookVisible ? 'book' : detailVisible ? 'detail' : 'shelf';
+  useEffect(() => { onDetailChange?.(kind, destination); }, [kind, destination, onDetailChange]);
   const hasMaster = !shelf && paneWidth >= 595 && fontScale <= 1.35 && shelfEntries.current.length > 0;
   const columns = shelf && fontScale <= 1.35 && paneWidth >= 320 ? Math.min(3, Math.max(2, Math.floor((paneWidth - 24) / 160))) : 1;
   const cardWidth = (paneWidth - 40 - (columns - 1) * 16) / columns;
@@ -354,7 +357,6 @@ export function SpokenBrowser({ kind, actions, spotlight, active = true, onDetai
       {kind === 'books' && actions.bookRequests ? <ActionButton label="Find and request audiobooks" icon="search" onPress={() => setRequestingBook('find')} /> : null}
     </> : <>
       <View style={[styles.detailHero, (atBook || paneWidth < 335 || fontScale > 1.35) && styles.stacked]}>
-        {atBook && !spotlight && <View pointerEvents="none" style={StyleSheet.absoluteFill}><MidnightBackdrop /></View>}
         {homeBook && spotlight ? <View ref={spotlight.anchor} collapsable={false} style={{opacity:spotlight.hideJacket ? 0 : 1}}>
           <ListenArtwork item={spotlight.uri ? {...homeBook,artworkUri:spotlight.uri} : homeBook} size={bookSize} portrait /></View> :
           <SpokenArtwork title={detailHeading} bookId={bookEntity?.id} book={atBook} size={atBook ? bookSize : 104} entityId={coverTrack?.asset === coverAsset ? coverTrack?.track : undefined} artworkRef={publisherEntry?.artworkRef || detailEntry?.artworkRef} />}

@@ -115,6 +115,22 @@ test('restoring uses the Music layout and keeps offline downloads reachable unti
   assert.ok(!nodes(app.render()).some(node => node.type === 'MusicStartupSkeleton'));
 });
 
+test('the shell owns the audiobook backdrop only while book details are visible', () => {
+  const app = harness();
+  find(app.render(), 'CadenceTabBar').props.onChange('library');
+  press(app.render(), 'Books');
+  const { onDetailChange } = find(app.render(), 'SpokenBrowser').props;
+  const hasHorizon = () => nodes(app.render()).some(node => node.type === 'MidnightBackdrop');
+  assert.equal(hasHorizon(), false);
+  onDetailChange('books', 'book');
+  assert.equal(hasHorizon(), true);
+  find(app.render(), 'CadenceTabBar').props.onChange('more');
+  assert.equal(hasHorizon(), false);
+  find(app.render(), 'CadenceTabBar').props.onChange('library');
+  onDetailChange('books', 'detail');
+  assert.equal(hasHorizon(), false);
+});
+
 test('media tabs keep the spoken browsers mounted and direct search to the active medium', async () => {
   const app = harness();
   assert.equal(find(app.render(), 'CadenceTabBar').props.value, 'home');

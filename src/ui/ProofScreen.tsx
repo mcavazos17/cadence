@@ -27,7 +27,7 @@ import { type ThemePreference, useCadenceTheme } from './theme';
 import { palettes } from './palettes';
 import { mediaRailWidth } from './layout';
 import { LibraryBrowser, type LibraryBrowserNavigation } from './LibraryBrowser';
-import { SpokenBrowser, type SpokenBrowserActions } from './SpokenBrowser';
+import { SpokenBrowser, type SpokenBrowserActions, type SpokenDestination } from './SpokenBrowser';
 import type { ListeningPresentation } from '../listening/use-spoken-progress';
 import type { Album } from '../session/catalog';
 import { HomePane, MusicStartupSkeleton, mediaSections as destinations, type LibraryKind } from './HomePane';
@@ -144,11 +144,12 @@ export function ProofScreen(props: ProofScreenProps) {
   const [mixed, setMixed] = useState(true);
   const [openEntry, setOpenEntry] = useState<{ entry: SpokenEntry; scope?: string }>();
   const [libraryKind, setLibraryKind] = useState<LibraryKind>('music');
-  const [spokenDetails, setSpokenDetails] = useState({ books: false, podcasts: false });
-  const onSpokenDetail = useCallback((kind: 'books' | 'podcasts', detail: boolean) => {
-    setSpokenDetails(previous => previous[kind] === detail ? previous : { ...previous, [kind]: detail });
+  const [spokenDetails, setSpokenDetails] = useState<Record<'books' | 'podcasts', SpokenDestination>>({ books: 'shelf', podcasts: 'shelf' });
+  const onSpokenDetail = useCallback((kind: 'books' | 'podcasts', destination: SpokenDestination) => {
+    setSpokenDetails(previous => previous[kind] === destination ? previous : { ...previous, [kind]: destination });
   }, []);
-  const libraryDetail = libraryKind === 'music' ? !!props.browser?.canGoBack : spokenDetails[libraryKind];
+  const libraryDetail = libraryKind === 'music' ? !!props.browser?.canGoBack : spokenDetails[libraryKind] !== 'shelf';
+  const libraryBookOpen = section === 'library' && !mixed && libraryKind === 'books' && spokenDetails.books === 'book';
   const [visited, setVisited] = useState({ library: false, books: false, podcasts: false });
   const [playerOpen, setPlayerOpen] = useState(false);
   const [bookRoute, setBookRoute] = useState<{source:CoverOrigin; scope?:string}>();
@@ -305,7 +306,7 @@ export function ProofScreen(props: ProofScreenProps) {
   </View>;
 
   return <View style={screenStyle}>
-    {section === 'home' && !tool && props.catalog.recentListens?.length ? <MidnightBackdrop /> : <CadenceBackdrop />}
+    {!tool && (libraryBookOpen || (section === 'home' && props.catalog.recentListens?.length)) ? <MidnightBackdrop /> : <CadenceBackdrop />}
     {props.browser?.musicRequests?.scopeKey && props.onPlayImported && props.onViewImported ? <SharedMusic
       key={props.browser.musicRequests.scopeKey} scope={props.browser.musicRequests.scopeKey} refresh={refresh}
       manualVideoUrl={manualImport?.scope === importScope ? manualImport?.url : undefined}
