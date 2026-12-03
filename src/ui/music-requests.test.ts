@@ -1,3 +1,4 @@
+import * as layout from './layout';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -28,6 +29,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
   const modules: Record<string, unknown> = { '../discovery/album-editions': {}, './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, AppState: { currentState: 'active', addEventListener: (_: string, fn: (state: string) => void) => { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } },
       BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 411, fontScale: 1 }), ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'View', 'TextInput', 'Modal'].map(name => [name, name])) },
+    './layout': layout, './ArtistAlbumTile': { ArtistAlbumTile: 'ArtistAlbumTile' },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' },
     './DeleteTrackAction': { DeleteTrackAction: 'DeleteTrackAction' }, '../session/client': { SessionError },
     'expo/fetch': { fetch: async () => {throw Error('Unexpected public lookup');} },
@@ -279,9 +281,34 @@ test('artist details pass exact local identity and distinct album corroboration 
   const profile = find(screen, (_p, node) => node.type === 'ArtistProfile'); assert.equal(profile.props.artistId, id(4)); assert.equal(profile.props.name, 'Known artist');
   assert.deepEqual(Array.from(profile.props.knownAlbums), ['Known release', 'Another release']);
   assert.equal(profile.props.library.counts, '3 tracks');
-  assert.equal(profile.props.library.about, false);
+  assert.equal(profile.props.library.tab, 'Tracks');
 });
 
+test('artist Albums stays under the artist header, pages its own grid, and opens the selected library album', () => {
+  const view = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
+  const albums = [1, 2].map(i => ({ id: id(i), kind: 'album', title: 'Release ' + i, trackCount: 2, available: true }));
+  const opened: { kind: string; id: string }[] = [];
+  let more = 0, tab: string | undefined;
+  const props = { snapshot: { scope: { kind: 'artistTracks', id: id(9) }, items: [{
+    kind: 'track', title: 'Song', album:'Release 1', id: id(6), available: true,
+  }], total: 12, nextCursor:'tracks-page' }, title: 'Owner', canGoBack: true,
+    artistShelf: { albums, total: 25, nextCursor:'album-page', more: () => more++ }, onRefresh() {},
+    onArtistTab: (next: string) => { tab = next; },
+    onBrowse: (scope: { kind: string; id: string }) => { opened.push(scope); }, onLoadMore: () => assert.fail('wrong pager') };
+  const profile = () => find(view.render(props), (_p,n) => n.type === 'ArtistProfile').props;
+  profile().library.selectTab('Albums');
+  assert.equal(tab, 'Albums'); assert.equal(opened.length, 0);
+  assert.equal(profile().library.tab, 'Albums'); assert.equal(profile().library.counts, '12 tracks · 25 albums');
+  const screen=view.render(props), list=find(screen, (_p,n) => n.type === 'FlatList').props;
+  assert.equal(list.numColumns, 2); assert.equal(list.data, albums); assert.equal(list.refreshing, false);
+  assert.ok(profile().library.onPlay); assert.deepEqual(Array.from(profile().knownAlbums), ['Release 1']);
+  list.onEndReached(); assert.equal(more,1);
+  const button=list.renderItem({item:albums[1],index:1}); assert.equal(button.type,'ArtistAlbumTile');
+  button.props.onPress(); assert.deepEqual(opened.map(scope => ({ ...scope })), [{kind:'albumTracks',id:albums[1]!.id}]);
+  profile().library.selectTab('About');
+  assert.equal(find(view.render(props), (_p,n) => n.type==='FlatList').props.data.length, 0);
+  view.unmount();
+});
 test('only viewable album tiles watch for newly generated covers as the same grid scrolls', () => {
   const view = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
   const albums = [1, 2].map(i => ({ id: id(i), kind: 'album', title: 'Release ' + i, available: true, trackCount: 1 }));

@@ -12,6 +12,8 @@ import { CandidatePreview } from './CandidatePreview';
 import { SelectedReleases } from './SelectedReleases';
 import type { MusicRequestActions } from '../music-requests/types';
 import { ArtistProfile } from './ArtistProfile';
+import { ArtistAlbumTile } from './ArtistAlbumTile';
+import { artistAlbumLayout, albumGridGap } from './layout';
 import { DirectoryCover } from './DirectoryCover';
 import { useCadenceTheme } from './theme';
 
@@ -162,13 +164,18 @@ function ResultList({ route, covers, header, selection, selectedId, onPick, onAl
     void load();
     return () => { request.current?.abort(); request.current = undefined; };
   }, []);
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const [paneWidth, setPaneWidth] = useState(windowWidth);
+  const grid = route.artist && !route.album && route.filter === 'album' ? artistAlbumLayout(paneWidth, fontScale) : undefined;
   const grouped = route.filter === 'all' && !route.artist && !route.album;
   const remaining = grouped ? (['artist','album','song'] as const).flatMap(kind => items.filter(item => item.kind === kind)) : items;
-  return <FlatList data={remaining} keyExtractor={item => item.key}
+  return <FlatList key={grid?.columns ?? 1} onLayout={event => setPaneWidth(event.nativeEvent.layout.width)}
+    numColumns={grid?.columns ?? 1} columnWrapperStyle={grid && grid.columns > 1 ? styles.gridRow : undefined} data={remaining} keyExtractor={item => item.key}
     contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
     initialNumToRender={10} maxToRenderPerBatch={8} windowSize={5} onEndReachedThreshold={0.5} onEndReached={() => { if (items.length) void load(); }}
     ListHeaderComponent={<>{header}{matchedTerm && <Label tone="secondary">Including matches for “{matchedTerm}”</Label>}</>}
-    renderItem={({ item, index }) => selection ? <MotionPressable accessibilityRole="checkbox" accessibilityLabel={item.title}
+    renderItem={({ item, index }) => grid && item.kind === 'album' ? <PublicAlbumTile item={item} covers={covers} size={grid.size}
+      checked={selection?.some(row => row.id === item.id)} selected={item.key === selectedId} onPress={() => onPick(item)} /> : selection ? <MotionPressable accessibilityRole="checkbox" accessibilityLabel={item.title}
       accessibilityState={{checked:selection.some(row=>row.id===item.id)}} style={styles.identity} onPress={()=>onPick(item)}>
       <Icon name={selection.some(row=>row.id===item.id) ? 'check' : 'plus'} color={colors.accent} size={22}/>
       <View style={styles.copy}><Label style={styles.title}>{item.title}</Label><Label tone="secondary">{[item.artist,item.year].filter(Boolean).join(' · ')}</Label></View>
@@ -181,6 +188,15 @@ function ResultList({ route, covers, header, selection, selectedId, onPick, onAl
         status === 'ready' ? <ActionButton secondary label="More results" onPress={() => void load()} /> : null}
       <ActionButton secondary icon="search" label="Search on my server" onPress={onServer} />
     </View>} />;
+}
+function PublicAlbumTile({ item, covers, size, checked, selected, onPress }: {
+  item: PublicMusicItem; covers: LocalCovers; size: number; checked?: boolean; selected: boolean; onPress(): void;
+}) {
+  const local = covers.get(artworkKey(item.artist, item.title));
+  return <ArtistAlbumTile title={item.title} detail={[item.year, item.genre].filter(Boolean).join(' · ')} size={size} checked={checked} selected={selected} onPress={onPress}>
+    {!local && item.artwork ? <DirectoryCover artwork={item.artwork} kind="music" size={size} /> :
+      <Artwork title={item.title} size={size} entityId={local?.id} kind={local?.kind} />}
+  </ArtistAlbumTile>;
 }
 function MusicRow({ item, covers, selected, onPick }: { item: PublicMusicItem; covers: LocalCovers; selected?: boolean; onPick(item: PublicMusicItem): void }) {
   const { colors } = useCadenceTheme();
@@ -203,7 +219,7 @@ function MusicRow({ item, covers, selected, onPick }: { item: PublicMusicItem; c
   </View>;
 }
 const styles = StyleSheet.create({
-  workspace:{flex:1,flexDirection:'row'}, tools:{flexDirection:'row',alignItems:'center',gap:8}, releaseIdentity:{flexDirection:'row',alignItems:'center',gap:12}, groupTitle:{fontSize:20,lineHeight:26,marginTop:18,marginBottom:6},
+  gridRow:{gap:albumGridGap}, workspace:{flex:1,flexDirection:'row'}, tools:{flexDirection:'row',alignItems:'center',gap:8}, releaseIdentity:{flexDirection:'row',alignItems:'center',gap:12}, groupTitle:{fontSize:20,lineHeight:26,marginTop:18,marginBottom:6},
   flex:{flex:1,minWidth:0}, list:{paddingHorizontal:20,paddingBottom:28}, header:{gap:8,paddingVertical:8},
   subhead:{flexDirection:'row',alignItems:'center',paddingHorizontal:16,paddingVertical:6,gap:8},
   subheadInline:{flexDirection:'row',alignItems:'center',gap:8}, heading:{fontSize:24,lineHeight:31}, sectionTitle:{fontSize:18,lineHeight:24},

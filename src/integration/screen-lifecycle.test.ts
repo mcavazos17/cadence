@@ -68,7 +68,13 @@ function harness(capabilities = ['device-sessions'], initialSession: SavedSessio
       if (!(index in slots)) slots[index] = { current: initial };
       return slots[index] as { current: T };
     },
-    useMemo<T>(read: () => T) { return read(); },
+    useMemo<T>(read: () => T, dependencies: unknown[]) {
+      const index = hookIndex++, previous = slots[index] as { value: T; dependencies: unknown[] } | undefined;
+      if (!previous || previous.dependencies.length !== dependencies.length || dependencies.some((value, i) => !Object.is(value, previous.dependencies[i]))) {
+        slots[index] = { value: read(), dependencies: [...dependencies] };
+      }
+      return (slots[index] as { value: T }).value;
+    },
     useCallback<T>(callback: T, dependencies: unknown[]) {
       const index = hookIndex++;
       const previous = slots[index] as { callback: T; dependencies: unknown[] } | undefined;
@@ -276,6 +282,31 @@ test('import receipt plays the exact asset first and keeps the distinct upcoming
   assert.deepEqual(Array.from(queue, item => item.id), [idA, idB]);
   assert.deepEqual(Array.from(queue, item => new URL(item.source.uri).searchParams.get('asset')), [importedAsset, nextAsset]);
   assert.equal(f.playbackCalls.plays, 1);
+});
+
+test('the artist album grid pages independently of tracks and reopens on Back from an album', async () => {
+  const f = harness(); await f.enroll(originA);
+  const album = (id: string, title: string) => ({ id, title, artist: 'Atlas', artistId: idA, available: true, trackCount: 2 });
+  f.handlers.set('/albums', async url => {
+    assert.equal(url.searchParams.get('artistId'), idA);
+    return json(url.searchParams.get('cursor') === 'second'
+      ? { items: [album(idB, 'Two')], total: 2 }
+      : { items: [album(idA, 'One')], total: 2, nextCursor: 'second' });
+  });
+  f.handlers.set('/artists/' + idA + '/tracks', async () => json({ items: [{ id: idB, title: 'Song', available: true }], total: 1 }));
+  f.handlers.set('/albums/' + idB + '/tracks', async () => json({ items: [], total: 0 }));
+  await f.render().browser!.onBrowse({ kind: 'artistTracks', id: idA }, 'Atlas');
+  await f.settle();
+  f.render().browser!.onArtistTab!('Albums');
+  f.render().browser!.artistShelf!.more!(); await f.settle();
+  assert.deepEqual(Array.from(f.render().browser!.artistShelf!.albums, row => row.title), ['One', 'Two']);
+  await f.render().browser!.onBrowse({ kind: 'albumTracks', id: idB }, 'Two'); await f.settle();
+  await f.render().browser!.onBack(); await f.settle();
+  const artist = f.render().browser!;
+  assert.equal(artist.title, 'Atlas'); assert.equal(artist.artistTab, 'Albums');
+  assert.deepEqual(Array.from(artist.artistShelf!.albums, row => row.id), [idA, idB]);
+  await artist.onBack(); await f.settle();
+  assert.equal(f.render().browser!.artistTab, 'Tracks');
 });
 
 test('library continuations prefer matching artists, keep recent order within that group, and stop after twelve alternatives', () => {

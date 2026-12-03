@@ -8,11 +8,11 @@ import { biographyLead, type ArtistCandidate, type MusicProfile } from '../metad
 import { ActionButton, Artwork, Label, Notice, SectionHeading, Title } from './components';
 import { useCadenceTheme } from './theme';
 
+export type ArtistTab = 'Tracks' | 'Albums' | 'About';
 interface ArtistLibraryView {
   counts: string;
-  about: boolean;
-  selectAbout: (about: boolean) => void;
-  openAlbums: () => void;
+  tab: ArtistTab;
+  selectTab: (tab: ArtistTab) => void;
   onPlay?: () => void;
   onShuffle?: () => void;
 }
@@ -63,7 +63,7 @@ export function ArtistProfile({ artistId, name, knownAlbums = [], verifiedMusicB
   };
   return <View style={styles.container}>
     {library ? <ArtistHero name={name} artistId={record?.shared ? artistId : undefined} profile={profile} library={library} /> : null}
-    {!library || library.about ? <>
+    {!library || library.tab === 'About' ? <>
     <SectionHeading title="About the artist" action={profile ? 'Change match' : undefined} onAction={() => { setChooseMatch(true); setRetry(x => x + 1); }} />
     {busy ? <ActivityIndicator accessibilityLabel="Loading artist information" color={colors.accent} /> : null}
     {profile ? <ProfileBody profile={profile} showImage={!library} artistId={record?.shared ? artistId : undefined} /> : !busy && !error ? <><Label tone="secondary">{choices.length ? 'Choose the artist in your library. Names can belong to more than one performer.' : 'No reliable artist match is available yet.'}</Label>{choices.map(choice => <Pressable accessibilityRole="button" accessibilityLabel={`Choose ${choice.name}, ${choice.detail}`} disabled={busy} key={choice.id} onPress={() => void choose(choice)} style={[styles.choice, { borderBottomColor: colors.border }]}><Label style={styles.name}>{choice.name}</Label>{choice.detail ? <Label tone="secondary">{choice.detail}</Label> : null}</Pressable>)}</> : null}
@@ -87,16 +87,16 @@ function ArtistHero({ name, artistId, profile, library }: { name: string; artist
         <Label tone="accent" style={styles.name}>{library.counts}</Label></View>
     </View>
     {portrait.loaded && profile?.image ? <ArtworkAttribution credit={profile.image.credit} /> : null}
-    {portrait.loaded && profile?.image?.credit.licenseUrl && library.about ? <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(profile.image!.credit.licenseUrl!).catch(() => undefined); }} style={styles.credit}><Label tone="accent">Image license</Label></Pressable> : null}
+    {portrait.loaded && profile?.image?.credit.licenseUrl && library.tab === 'About' ? <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(profile.image!.credit.licenseUrl!).catch(() => undefined); }} style={styles.credit}><Label tone="accent">Image license</Label></Pressable> : null}
     <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
       <ActionButton label="Play artist" icon="play" disabled={!library.onPlay} onPress={() => library.onPlay?.()} style={!compact && { flex: 1 }} />
       {library.onShuffle ? <ActionButton label="Shuffle" accessibilityLabel="Shuffle artist tracks" icon="shuffle" secondary onPress={library.onShuffle} style={!compact && { flex: 1 }} /> : null}
     </View>
     <View accessibilityRole="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>
       {(['Tracks', 'Albums', 'About'] as const).map(tab => {
-        const active = tab === (library.about ? 'About' : 'Tracks');
+        const active = tab === library.tab;
         return <Pressable key={tab} accessibilityRole="tab" accessibilityLabel={tab === 'Albums' ? 'Browse this artist’s albums' : tab} accessibilityState={{ selected: active }}
-          onPress={() => tab === 'Albums' ? library.openAlbums() : library.selectAbout(tab === 'About')}
+          onPress={() => library.selectTab(tab)}
           style={{ paddingHorizontal: 14, minHeight: 48, justifyContent: 'center', borderBottomWidth: 2, borderColor: active ? colors.accent : 'transparent' }}>
           <Label tone={active ? 'accent' : 'secondary'} style={styles.name}>{tab}</Label></Pressable>;
       })}
@@ -153,7 +153,7 @@ export function AlbumProfile({ albumId, title, artist, hasEmbeddedArtwork = fals
     {cover?.credit ? <ArtworkAttribution credit={cover.credit} /> : null}
     {profile ? <><SectionHeading title="About this release" /><ProfileBody profile={profile} showImage={false} /></> : null}</View>;
 }
-export function DiscoveryArtwork({ id, title }: { id?: string; title: string }) {
+export function DiscoveryArtwork({ id, title, size = 60 }: { id?: string; title: string; size?: number }) {
   const [cover, setCover] = useState<{ id: string; uri: string }>();
   useEffect(() => {
     if (!id) return;
@@ -162,7 +162,7 @@ export function DiscoveryArtwork({ id, title }: { id?: string; title: string }) 
     void discoveryCover(id).then(uri => { if (active && uri && epoch === musicMetadataGeneration()) setCover({ id, uri }); }).catch(() => undefined);
     return () => { active = false; };
   }, [id]);
-  return <Artwork title={title} size={60} uri={cover && cover.id === id ? cover.uri : undefined} />;
+  return <Artwork title={title} size={size} uri={cover && cover.id === id ? cover.uri : undefined} />;
 }
 export function DiscoveryReleaseProfile({ id }: { id: string }) {
   const [result, setResult] = useState<MusicProfile>();

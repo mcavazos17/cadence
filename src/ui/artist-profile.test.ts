@@ -106,3 +106,16 @@ test('an open album adopts its protected cover with the matching cached credit a
   assert.equal(tree.find(node => node.props?.credit)?.props.credit.label, 'Test collection');
   view.unmount();
 });
+test('artist header keeps Albums selected until Tracks or About is chosen', () => {
+  const hero = fixture('ArtistHero', {});
+  let tab = 'Tracks';
+  function tabs() {
+    const library = { counts: '6 albums', tab, selectTab: (value: string) => { tab = value; } };
+    return nodes(hero.render({name:'Atlas', library})).filter(node => node.props?.accessibilityRole === 'tab');
+  }
+  tabs()[1]!.props.onPress();
+  assert.equal(tab, 'Albums'); assert.deepEqual(tabs().map(node => node.props.accessibilityState.selected), [false, true, false]);
+  tabs()[2]!.props.onPress(); assert.equal(tab, 'About');
+  tabs()[0]!.props.onPress(); assert.equal(tab, 'Tracks');
+  hero.unmount();
+});

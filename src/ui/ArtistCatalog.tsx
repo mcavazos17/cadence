@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { artistReleases, artistSongs, searchArtists } from '../metadata/native';
 import { songReleaseKey, type ArtistCandidate, type SongRelease } from '../metadata/provider';
 import { ActionButton, CollectionLink, Label, Notice, Title } from './components';
 import { MotionPressable } from './Motion';
+import { ArtistAlbumTile } from './ArtistAlbumTile';
+import { artistAlbumLayout, albumGridGap } from './layout';
+import { DiscoveryArtwork } from './ArtistProfile';
 import { IconButton } from './components';
 import { useCadenceTheme } from './theme';
 import { providerDiscography, type CatalogRow } from '../music-requests/catalog-review';
@@ -27,6 +30,16 @@ export function ArtistCatalog({ route, onClose, renderRelease, actions, onReques
     if (artist && !route.exact) { setArtist(undefined); setSection('Releases'); setPicking(false); setSelection([]); }
     else onClose();
   };
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (review) setReview(false);
+      else if (detail) setDetail(undefined);
+      else if (picking) { setPicking(false); setSelection([]); }
+      else back();
+      return true;
+    });
+    return () => listener.remove();
+  }, [review, detail, picking, artist, route.exact, onClose]);
   if (review) return <SelectedReleases releases={selection} actions={actions} onBack={() => setReview(false)} onRequests={onRequests} />;
   if (detail) return <View style={styles.detail}>
     <ActionButton secondary icon="back" label={'Back to ' + artist?.name} onPress={() => setDetail(undefined)} />
@@ -108,9 +121,16 @@ function CatalogList({ name, artist, actions, section, header, selection, onPick
     void load();
     return () => { generation.current++; pending.current = false; };
   }, []);
-  return <FlatList data={rows} keyExtractor={row => row.id} ListHeaderComponent={header}
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const [paneWidth, setPaneWidth] = useState(windowWidth);
+  const grid = artist && section === 'Releases' ? artistAlbumLayout(paneWidth, fontScale) : undefined;
+  return <FlatList key={grid?.columns ?? 1} onLayout={e => setPaneWidth(e.nativeEvent.layout.width)}
+    numColumns={grid?.columns ?? 1} columnWrapperStyle={grid && grid.columns > 1 ? styles.gridRow : undefined} data={rows} keyExtractor={row => row.id} ListHeaderComponent={header}
     keyboardShouldPersistTaps="handled" onEndReachedThreshold={0.4} onEndReached={() => { if (status === 'idle') void load(); }}
-    contentContainerStyle={styles.list} renderItem={({ item }) => selection && item.release ?
+    contentContainerStyle={styles.list} renderItem={({ item }) => grid && item.release ? <ArtistAlbumTile title={item.title} detail={item.detail} size={grid.size} onPress={() => onPick(item)}
+      checked={selection?.some(row => row.groupId === item.release!.groupId)}>
+      <DiscoveryArtwork id={item.release.groupId} title={item.title} size={grid.size} />
+    </ArtistAlbumTile> : selection && item.release ?
       <MotionPressable accessibilityRole="checkbox" accessibilityState={{ checked: selection.some(row => row.groupId === item.release!.groupId) }}
         onPress={() => onPick(item)} style={styles.option}><Label tone="accent">{selection.some(row => row.groupId === item.release!.groupId) ? '☑' : '☐'}</Label>
         <View style={styles.detail}><Label>{item.title}</Label><Label tone="secondary">{item.detail}</Label></View></MotionPressable> :
@@ -125,7 +145,7 @@ function CatalogList({ name, artist, actions, section, header, selection, onPick
       status === 'idle' ? <ActionButton secondary label="More results" onPress={() => void load()} /> : undefined} />;
 }
 const styles = StyleSheet.create({
-  heading: {flexDirection:'row',gap:8,alignItems:'center'}, detail: { flex: 1 }, option: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 },
+  gridRow: { gap: albumGridGap }, heading: {flexDirection:'row',gap:8,alignItems:'center'}, detail: { flex: 1 }, option: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8 },
   list: { paddingHorizontal: 20, paddingVertical: 12, gap: 6 }, header: { gap: 12 },
   tabs: { flexDirection: 'row', gap: 12 }, tab: { justifyContent: 'center', minHeight: 48, paddingHorizontal: 12, borderBottomWidth: 2 },
 });

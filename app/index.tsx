@@ -10,6 +10,7 @@ import { musicContinuation } from '../src/playback/music-continuation';
 import { session } from '../src/session/native';
 import { SessionError, trackItem } from '../src/session/client';
 import { ProofScreen, type ProofScreenProps } from '../src/ui/ProofScreen';
+import type { ArtistTab } from '../src/ui/ArtistProfile';
 import { CatalogPager, musicCreditDestination, parseCatalogPage, type Album, type CatalogScope } from '../src/session/catalog';
 import type { SpokenSelection } from '../src/session/spoken';
 import type { MediaQueueItem, QueueItem } from '../src/contracts/playback';
@@ -55,7 +56,7 @@ export default function Cadence() {
   const [pager] = useState(() => new CatalogPager(requestLibraryPage));
   const catalog = useSyncExternalStore(pager.subscribe, pager.getSnapshot);
   const tracks = catalog.items.filter(item => item.kind === 'track').map(trackItem);
-  const [trail, setTrail] = useState<{ scope: CatalogScope; title: string }[]>([{ scope: { kind: 'tracks', query: '' }, title: 'Your music' }]);
+  const [trail, setTrail] = useState<{ scope: CatalogScope; title: string; artistTab?: ArtistTab }[]>([{ scope: { kind: 'tracks', query: '' }, title: 'Your music' }]);
   const {theme, setTheme} = useAppearancePreference();
   const generation = useRef(0);
   const operation = useRef<number | undefined>(undefined);
@@ -83,17 +84,16 @@ export default function Cadence() {
   const homeSongs = songShelf?.scope === scopeKey ? songShelf.items : [];
   const [deletedBook, setDeletedBook] = useState<{ scope: string; id: string; revision: number }>();
   const [shelfRevision, setShelfRevision] = useState(0);
-  const artistId = catalog.scope.kind === 'artistTracks' ? catalog.scope.id : undefined;
-  const [artistShelf, setArtistShelf] = useState<{ scope: string; artistId: string; albums: Album[]; total: number }>();
+  const parentScope = trail[trail.length - 2]?.scope;
+  const artistId = catalog.scope.kind === 'artistTracks' ? catalog.scope.id
+    : catalog.scope.kind === 'albumTracks' && parentScope?.kind === 'artistTracks' ? parentScope.id : undefined;
+  const artistAlbums = useMemo(() => new CatalogPager(requestLibraryPage), [scopeKey]);
+  const artistPage = useSyncExternalStore(artistAlbums.subscribe, artistAlbums.getSnapshot);
   useEffect(() => {
     if (!scopeKey || !artistId) return;
-    let active = true;
-    void session.requestCatalog('/albums?take=5&available=true&artistId=' + encodeURIComponent(artistId)).then(raw => {
-      const page = parseCatalogPage(raw, { kind: 'albums', artistId });
-      if (active) setArtistShelf({ scope: scopeKey, artistId, total: page.total, albums: page.items.filter((entry): entry is Album => entry.kind === 'album' && entry.available) });
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [scopeKey, artistId, shelfRevision]);
+    void artistAlbums.select({ kind: 'albums', artistId }).catch(() => {});
+    return () => artistAlbums.clear();
+  }, [artistAlbums, scopeKey, artistId, shelfRevision]);
   useEffect(() => {
     if (!scopeKey) { setAlbumShelf(undefined); return; }
     let active = true;
@@ -538,7 +538,16 @@ export default function Cadence() {
     homeLoading: !!scopeKey && songShelf?.scope !== scopeKey && catalog.scope.kind === 'tracks' && !catalog.scope.query && !catalog.error,
     homeSongs, onPlayHomeSong: id => playTrack(id, homeSongs, { continueSingle: true }), albums: albumShelf?.scope === scopeKey ? albumShelf.albums : [], loading: catalog.loading, loadingMore: catalog.loadingMore,
     hasMore: !!catalog.nextCursor, error: catalog.error }} browser={{ snapshot: catalog, title: trail[trail.length - 1]!.title,
-    artistShelf: artistShelf && artistShelf.scope === scopeKey && artistShelf.artistId === artistId ? artistShelf : undefined,
+    artistTab: trail[trail.length - 1]?.artistTab ?? 'Tracks',
+    onArtistTab: tab => setTrail(previous => {
+      const last = previous[previous.length - 1];
+      return last?.scope.kind === 'artistTracks' && last.scope.id === artistId
+        ? [...previous.slice(0, -1), { ...last, artistTab: tab }] : previous;
+    }),
+    artistShelf: artistId && artistPage.scope.kind === 'albums' && artistPage.scope.artistId === artistId ? {
+      ...artistPage, albums: artistPage.items.filter((item): item is Album => item.kind === 'album' && item.available),
+      refresh: () => void artistAlbums.refresh().catch(() => {}), more: () => void artistAlbums.loadMore().catch(() => {}),
+    } : undefined,
     musicDeletion, onPlayArtist: (id, shuffle) => playTrack(id, tracks, { shuffle }),
     canGoBack: trail.length > 1, onBrowse: browse, onBack: back, musicRequests: scopeKey ? {
       ...requestApi, scopeKey, enabled: session.capabilities.includes('music-requests'),
