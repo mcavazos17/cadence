@@ -25,7 +25,7 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     useEffect(fn: () => any, deps: any[] = []) { const i = cursor++, previous = slots[i]; if (!previous || deps.some((item, index) => item !== previous.deps[index])) { effects.push(() => { previous?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); } },
   };
   const jsx = (type: unknown, props: unknown, key?: string) => ({ type, props, key });
-  const modules: Record<string, unknown> = { './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+  const modules: Record<string, unknown> = { '../discovery/album-editions': {}, './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, AppState: { currentState: 'active', addEventListener: (_: string, fn: (state: string) => void) => { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } },
       BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 411, fontScale: 1 }), ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'View', 'TextInput', 'Modal'].map(name => [name, name])) },
     './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' },
@@ -412,6 +412,7 @@ test('missing album tracklist permits only an advertised explicit decision and r
   render(); await tick();
   assert.equal(reads, 1); assert.equal(decisions.length, 0);
   assert.equal(walk(render()).some(el => el.props.label === 'Use the downloaded edition'), false);
+  button('Enter titles manually').onPress();
   assert.equal(button('Use tracklist').disabled, true);
   const enter = (value:string) => find(render(), p => p.multiline).props.onChangeText(value);
   enter('x'.repeat(301)); assert.equal(button('Use tracklist').disabled, true);
@@ -424,4 +425,60 @@ test('missing album tracklist permits only an advertised explicit decision and r
   button('Use tracklist').onPress(); await tick();
   assert.equal(decisions.length, 2); assert.equal(decisions[1]![1], 'second'); assert.deepEqual(updates, ['needs_review','searching']);
   f.unmount();
+});
+test('the selected album and parsed track order are confirmed explicitly against the held request revision', async () => {
+  const f = fixture('./AlbumImportReview.tsx','AlbumImportReview');
+  const request: wire.MusicRequest = {...queued, provider:'quarry', kind:'album', status:'needs_review', errorCode:'quarry_import_requires_review'};
+  const decisions: unknown[][] = [];
+  const props = {request, onUpdate() {}, actions: actions({albumReview: {
+    get: async () => ({id:request.id, revision:'held', reason:'missing_tracklist', expectedTracks:[], observedTracks:[], actions:['provide-tracklist']}),
+    decide: async (...args) => {decisions.push(args); return {...request, status:'searching'};},
+  }})};
+  f.render(props); await tick();
+  const picker = find(f.render(props), (_p, node) => node.type?.name === 'AlbumReleasePicker');
+  assert.equal(picker.props.album, request.title);
+  assert.equal(picker.props.artist, request.artist);
+  assert.equal(decisions.length, 0);
+  picker.props.onConfirm(['First','Echo','Echo']); await tick();
+  assert.deepEqual(decisions, [[request.id, 'held', 'provide-tracklist', ['First','Echo','Echo']]]);
+  f.unmount();
+});
+
+test('the edition picker previews one match automatically, permits switching editions, and ignores a superseded lookup', async () => {
+  const editions = [11,12].map(id => ({id, title:'Album', artist:'Artist', date:'2020-01-01', trackCount:2}));
+  let release: (tracks: string[]) => void = () => {}, didRead = 0;
+  const confirmed: string[][] = [];
+  const f = fixture('./AlbumImportReview.tsx','AlbumReleasePicker',{'../discovery/album-editions':{
+    findAlbumEditions: async () => editions,
+    editionTracks: async (_fetch:unknown, e: typeof editions[number]) => {
+      didRead++; return e.id === 11 ? new Promise<string[]>(done => { release = done; }) : ['Edition two', 'B'];
+    },
+  }});
+  const props = {artist:'Artist', album:'Album', disabled:false, onConfirm:(tracks:string[]) => confirmed.push(tracks)};
+  const render = () => f.render(props);
+  render(); await tick();
+  assert.equal(didRead, 0); assert.equal(confirmed.length, 0);
+  const preview = (id:number) => find(render(), p => p.accessibilityLabel?.endsWith('edition ' + id)).props.onPress();
+  preview(11); preview(12); await tick();
+  release(['Stale list', 'C']); await tick();
+  const confirm = () => find(render(), p => p.label === 'Confirm and use this track list').props.onPress();
+  assert.equal(confirmed.length, 0); confirm();
+  assert.deepEqual(confirmed, [['Edition two', 'B']]); f.unmount();
+  const single = fixture('./AlbumImportReview.tsx','AlbumReleasePicker',{'../discovery/album-editions':{
+    findAlbumEditions: async () => [editions[1]], editionTracks: async () => ['One','Two'],
+  }});
+  single.render(props); await tick();
+  assert.ok(find(single.render(props), p => p.label === 'Confirm and use this track list'));
+  assert.equal(confirmed.length, 1); single.unmount();
+});
+test('empty and unavailable album directories keep review decisions behind a complete preview', async () => {
+  for (const findAlbumEditions of [async () => [], async () => { throw Error('offline'); }]) {
+    const f = fixture('./AlbumImportReview.tsx','AlbumReleasePicker',{'../discovery/album-editions':{findAlbumEditions}});
+    const props = {album:'Lost',artist:'Artist',disabled:false,onConfirm: () => assert.fail('Unexpected confirmation')};
+    f.render(props); await tick();
+    const screen = f.render(props);
+    assert.ok(find(screen, p => /enter.*manually/i.test(p.message ?? '')));
+    assert.equal(walk(screen).some(n => n.props?.label === 'Confirm and use this track list'), false);
+    f.unmount();
+  }
 });
