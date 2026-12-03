@@ -25,7 +25,7 @@ import { mergeRecentListens, resumeRecentSpoken, type RecentListen } from '../sr
 import { MusicHistoryRecorder, recentPlayableMusic } from '../src/session/music-history';
 import { requestLibraryPage, clearLibraryCache, libraryCatalogChanged } from '../src/library/native';
 import { resolveQueueReference, restoreQueueJournal } from '../src/offline/queue-restore';
-import { type MusicRequest } from '../src/music-requests/types';
+import { ALBUM_REVIEW_CAPABILITY, type MusicRequest } from '../src/music-requests/types';
 import { clearQueueJournal, readQueueScope } from '../src/offline/queue-journal';
 import { clearPlaybackPreferences } from '../src/playback/preferences-native';
 import { OfflineRequestGate, parseOfflineRequest } from '../src/listening/offline-request';
@@ -36,6 +36,7 @@ import { PlaybackCommandError } from '../src/playback/controller';
 
 
 const resolveCoverTrack = session.trackForAsset.bind(session);
+const albumReviewApi = { get: session.albumImportReview.bind(session), decide: session.decideAlbumImportReview.bind(session) };
 const requestApi = {
   options: session.musicRequestOptions.bind(session),
   list: session.musicRequests.bind(session),
@@ -541,6 +542,7 @@ export default function Cadence() {
     musicDeletion, onPlayArtist: (id, shuffle) => playTrack(id, tracks, { shuffle }),
     canGoBack: trail.length > 1, onBrowse: browse, onBack: back, musicRequests: scopeKey ? {
       ...requestApi, scopeKey, enabled: session.capabilities.includes('music-requests'),
+      albumReview: session.capabilities.includes(ALBUM_REVIEW_CAPABILITY) ? albumReviewApi : undefined,
       onPlayReady: playRequest, checkServer: () => load(undefined, false, true),
     } : undefined }}
     onPlayImported={(trackId, assetId) => playExactTracks([{ trackId, assetId }], true)}
