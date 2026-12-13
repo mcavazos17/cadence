@@ -43,7 +43,7 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
     './LoadingSkeleton': { SkeletonGroup: 'SkeletonGroup', SkeletonBlock: 'SkeletonBlock' },
     './SpokenLibrarySearch': { SpokenLibrarySearch: 'SpokenLibrarySearch' },
     './DeleteTrackAction': { DeleteTrackAction: 'DeleteTrackAction' }, './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'SheetScrollView', SheetFlatList: 'FlatList' }, './Motion': { MotionScene: 'MotionScene', MotionPressable: 'MotionPressable' },
-    './ListeningNotes': { ListeningDetails: 'ListeningDetails' },
+    './ListeningNotes': { ListeningDetails: 'ListeningDetails' }, './MetadataCredits': { MetadataCredits: 'MetadataCredits' },
     'react-native': { ...native, StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, BackHandler: { addEventListener: (_name: string, fn: () => boolean) => { backHandlers.add(fn); return { remove: () => backHandlers.delete(fn) }; } }, useWindowDimensions: () => ({ fontScale: 1, width: 411 }) },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '../session/spoken': spoken,
     './components': Object.fromEntries(['ActionButton', 'IconButton', 'Label', 'Notice', 'SectionHeading', 'Title'].map(name => [name, name]).concat([['durationLabel', (value: number) => String(value)] as any])),
@@ -53,10 +53,11 @@ function fixture(kind: 'books' | 'podcasts', actions: SpokenBrowserActions, acti
   };
   const module = { exports: {} as { SpokenBrowser: (props: any) => Node } };
   const source = ts.transpileModule(readFileSync(new URL('./SpokenBrowser.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  runInNewContext(source, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
-  let searchSignal = 0, requestsSignal = 0;
-  const render = () => { cursor = 0; const value = module.exports.SpokenBrowser({ kind, actions, active, spotlight, searchSignal, requestsSignal }); effects.splice(0).forEach(fn => fn()); return value; };
-  return { render, search: () => { searchSignal++; }, requests: () => { requestsSignal++; }, setActive: (value: boolean) => { active = value; }, backHandlers,
+  runInNewContext(source, { module, exports: module.exports, require: (name: string) => {
+    if (name.endsWith('/DockScroll')) return { ...(imports['react-native'] as object), useDockClearance: () => 0 }; assert.ok(name in imports, name); return imports[name]; } });
+  let searchSignal = 0, requestsSignal = 0, addSignal = 0;
+  const render = () => { cursor = 0; const value = module.exports.SpokenBrowser({ kind, actions, active, spotlight, searchSignal, requestsSignal, addSignal }); effects.splice(0).forEach(fn => fn()); return value; };
+  return { render, add: () => { addSignal++; }, search: () => { searchSignal++; }, requests: () => { requestsSignal++; }, setActive: (value: boolean) => { active = value; }, backHandlers,
     replayEffects: () => { for (const slot of slots) if (slot && Object.hasOwn(slot, 'deps')) { slot.cleanup?.(); slot.cleanup = undefined; slot.deps = undefined; } },
   };
 }
@@ -362,4 +363,17 @@ test('offline recent detail uses saved chapters, seeks the downloaded part, and 
     find(f.render(), p => p.label === 'Resume').props!.onPress(); await tick();
     assert.deepEqual(resumes, [book]);
   }
+});
+
+test('Library add opens the active collection’s import, request or discovery flow', () => {
+  const actions: SpokenBrowserActions = {capabilities:['spoken-collections','podcast-rss'], request:async() => ({items:[]}), play:async() => {}};
+  const books = fixture('books', actions);
+  books.render(); books.add(); books.render();
+  assert.equal(books.render().type, 'SpokenImportHelp');
+  const requestBooks = fixture('books', {...actions, bookRequests:{scope:'library',api:{} as any}});
+  requestBooks.render(); requestBooks.add(); requestBooks.render();
+  assert.equal(requestBooks.render().type, 'AudiobookRequests');
+  const podcasts = fixture('podcasts', actions);
+  podcasts.render(); podcasts.add(); podcasts.render();
+  assert.equal(podcasts.render().props?.directory, 'open');
 });

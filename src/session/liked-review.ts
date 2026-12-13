@@ -1,3 +1,4 @@
+import type { IntelligenceApi } from './intelligence';
 import { youtubeVideoId, youtubeWatchUrl } from '../music-requests/youtube';
 import { uuid } from './collection-wire';
 import { historyTimestamp } from './discovery-wire';
@@ -21,6 +22,7 @@ export interface RecordingReviewPage {
   items: RecordingReview[]; nextAfter: number | null; counts: RecordingReviewCounts; canApprove: boolean;
 }
 export interface RecordingReviewApi {
+  intelligence?: IntelligenceApi;
   list(status?: RecordingReviewFilter, after?: number, take?: number, order?:HistoryReviewOrder): Promise<RecordingReviewPage>;
   get(id: string): Promise<RecordingReview>;
   search(id: string, query?: string): Promise<RecordingReviewCandidate[]>;

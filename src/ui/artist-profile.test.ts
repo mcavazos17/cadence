@@ -3,20 +3,22 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import * as sharedProfiles from '../metadata/shared-profiles';
 import { biographyLead } from '../metadata/provider';
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 function nodes(node:any):any[] { return !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node,...nodes(node.props?.children)]; }
-function fixture(name:'ArtistProfile'|'AlbumProfile'|'ArtistHero', metadata:Record<string,any>, artwork?:()=>Promise<string|undefined>) {
+function fixture(name:'ArtistProfile'|'AlbumProfile'|'ArtistHero'|'ArtistFacts', metadata:Record<string,any>, artwork?:()=>Promise<string|undefined>) {
   let pendingCheck: (() => Promise<boolean>) | undefined;
+  metadata.sharedAlbumProfile ??= async () => undefined;
   metadata.sharedArtistProfile ??= async () => undefined;
   metadata.musicMetadataGeneration ??= () => 0;
   const slots:any[]=[],effects:(()=>void)[]=[];let cursor=0,scope='scope-A';
   const hooks={useState(initial:any){const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return[slots[i],(v:any)=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];},useRef(initial:any){const i=cursor++;if(!(i in slots))slots[i]={current:initial};return slots[i];},useEffect(fn:()=>any,deps:any[]){const i=cursor++,previous=slots[i];if(!previous||deps.some((v,index)=>!Object.is(v,previous.deps?.[index]))){slots[i]={deps,cleanup:previous?.cleanup};effects.push(()=>{slots[i].cleanup?.();slots[i].cleanup=fn();});}}};
   const jsx=(type:unknown,props:unknown)=>({type,props});
-  const imports:Record<string,any>={react:hooks,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{ActivityIndicator:'Spinner',Image:'Image',Pressable:'Pressable',View:'View',Linking:{openURL:async()=>{}},StyleSheet:{create:(v:any)=>v}},'../artwork/retry':{watchForArtwork:(_:unknown,check:()=>Promise<boolean>)=>{pendingCheck=check;return()=>{pendingCheck=undefined;};}},'../artwork/cache':{cachedAlbumCredit:()=>({label:'Test collection'}),artworkScope:()=>scope,fetchArtwork:artwork||(async()=>undefined)},'../metadata/native':metadata,'../metadata/provider':{biographyLead},'./components':Object.fromEntries(['ActionButton','Artwork','Label','Notice','SectionHeading'].map(x=>[x,x])),'./theme':{useCadenceTheme:()=>({colors:{}})}};
+  const imports:Record<string,any>={'./LoadingSkeleton':{SkeletonBlock:'SkeletonBlock',SkeletonGroup:'SkeletonGroup'},'../metadata/shared-profiles':sharedProfiles,'./MetadataCredits':{MetadataCredits:'MetadataCredits'},react:hooks,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{ActivityIndicator:'Spinner',Image:'Image',Pressable:'Pressable',View:'View',Linking:{openURL:async()=>{}},StyleSheet:{create:(v:any)=>v}},'../artwork/retry':{watchForArtwork:(_:unknown,check:()=>Promise<boolean>)=>{pendingCheck=check;return()=>{pendingCheck=undefined;};}},'../artwork/cache':{cachedAlbumCredit:()=>({label:'Test collection'}),artworkScope:()=>scope,fetchArtwork:artwork||(async()=>undefined)},'../metadata/native':metadata,'../metadata/provider':{biographyLead},'./components':Object.fromEntries(['ActionButton','Artwork','Label','Notice','SectionHeading'].map(x=>[x,x])),'./theme':{useCadenceTheme:()=>({colors:{}})}};
   const module={exports:{} as Record<string,(props:any)=>any>};
   imports['react-native'].useWindowDimensions = () => ({ width: 400, fontScale: 1 });
-  const source=ts.transpileModule(readFileSync(new URL('./ArtistProfile.tsx',import.meta.url),'utf8') + '\nexport { ArtistHero };',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+  const source=ts.transpileModule(readFileSync(new URL('./ArtistProfile.tsx',import.meta.url),'utf8') + '\nexport { ArtistHero, ArtistFacts };',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   runInNewContext(source,{module,exports:module.exports,require:(id:string)=>{assert.ok(id in imports,id);return imports[id];}});
   return {checkAgain:()=>pendingCheck?.(),render:(props:any)=>{cursor=0;const tree=module.exports[name]!(props);effects.splice(0).forEach(f=>f());return tree;},switchScope:()=>{scope='scope-B';},unmount:()=>{for(const slot of slots)slot?.cleanup?.();}};
 }
@@ -74,7 +76,9 @@ test('a shared artist biography opens without repeating public provider lookups'
     artistMatch: async () => { publicLookups++; return { candidates: [] }; },
   });
   const props = { artistId: 'library-artist', name: 'Atlas' };
-  view.render(props);
+  const initial = nodes(view.render(props));
+  assert.ok(initial.some(node => node.type === 'SkeletonGroup' && node.props?.label === 'Loading artist information'));
+  assert.equal(initial.some(node => node.props?.children === 'No reliable artist match is available yet.'), false);
   await tick();
   assert.equal(publicLookups, 0);
   assert.ok(nodes(view.render(props)).some(node => node.props?.profile?.id === profile.id && node.props?.artistId === props.artistId));
@@ -90,6 +94,23 @@ test('an open artist page adopts the newly enriched photo and credit without a n
   enriched = true;
   assert.equal(await view.checkAgain(), true);
   assert.deepEqual(nodes(view.render(props)).find(node => node.props?.profile)?.props.profile.image, image);
+  view.unmount();
+});
+
+test('opening About on a legacy server enriches only the known identity and keeps the shared biography', async () => {
+  const calls: string[] = [];
+  const details = [{ label: 'Origin', value: 'Port Alder' }];
+  const view = fixture('ArtistProfile', {
+    sharedArtistProfile: async () => ({ ...profile, description: 'Existing library biography.' }),
+    artistProfile: async (id:string) => { calls.push(id); return { ...profile, artistDetails: details }; },
+  });
+  const props = { artistId: 'library-artist', name: 'Atlas', library: { tab: 'Tracks' } };
+  view.render(props); await tick(); view.render(props); assert.deepEqual(calls, []);
+  props.library.tab = 'About';
+  view.render(props); await tick();
+  const body = nodes(view.render(props)).find(node => node.props?.details);
+  assert.deepEqual(calls, [profile.id]); assert.deepEqual(body.props.details, details);
+  assert.equal(body.props.profile.description, 'Existing library biography.');
   view.unmount();
 });
 
@@ -118,4 +139,52 @@ test('artist header keeps Albums selected until Tracks or About is chosen', () =
   tabs()[2]!.props.onPress(); assert.equal(tab, 'About');
   tabs()[0]!.props.onPress(); assert.equal(tab, 'Tracks');
   hero.unmount();
+});
+test('the album’s stored profile opens without an extra public artist or release lookup', async () => {
+  let lookups = 0;
+  const stored = { ...profile, title: 'Blue', facts: '2020 · Rock' };
+  const view = fixture('AlbumProfile', {
+    sharedAlbumProfile: async (id: string) => { assert.equal(id, 'album-id'); return stored; },
+    artistMatch: async () => { lookups++; return { candidates: [] }; },
+  });
+  const props = {albumId:'album-id', artist:'Atlas', title:'Blue'};
+  view.render(props);
+  await tick();
+  assert.equal(nodes(view.render(props)).find(n => n.props?.profile)?.props.profile, stored);
+  assert.equal(lookups, 0);
+  view.unmount();
+});
+
+test('persistent artist heading shows one place, never the genre list or raw provider summary',()=>{
+  const view=fixture('ArtistHero', {});
+  const props={ name:'Atlas', library:{counts:'12 songs'}, profile:{...profile,facts:'Long provider description',artistDetails:[
+    {label:'Genres', value:'Rock · Folk · Ambient'}, {label:'Origin',value:'Port Alder · West Bay'}]} };
+  const labels=nodes(view.render(props)).map(n=>n.props?.children).filter(x=>typeof x==='string');
+  assert.ok(labels.includes('Port Alder')); assert.ok(labels.includes('12 songs'));
+  assert.ok(!labels.some(s=>/Rock|Folk|Ambient|provider|West Bay/.test(s)));
+  view.unmount();
+});
+test('artist details order important facts first, remove duplicate genres and expand lists separately',()=>{
+  const view=fixture('ArtistFacts',{});
+  const props={details:[{label:'Genres',value:'Dream pop · Jazz · Folk · Blues · Rock · jazz'},
+    {label:'Members',value:'A\nB\nC\nD'}, {label:'Origin',value:'Port Alder'}]};
+  const render=()=>nodes(view.render(props));
+  const text=()=>render().map(n=>n.props?.children).filter(x=>typeof x==='string');
+  assert.ok(text().indexOf('Origin')<text().indexOf('Genres'));
+  assert.ok(text().includes('Dream pop, Jazz, Folk, Blues'));
+  render().find(n=>n.props?.accessibilityLabel==='Show all genres').props.onPress();
+  assert.ok(text().includes('Dream pop, Jazz, Folk, Blues, Rock'));
+  assert.ok(text().includes('A\nB\nC'));
+  render().find(n=>n.props?.accessibilityLabel==='Show fewer genres').props.onPress();
+  assert.ok(text().includes('Dream pop, Jazz, Folk, Blues'));
+  view.unmount();
+});
+
+test('protected artist credits keep member boundaries and suppress repeated list fields', () => {
+  const source={label:'MusicBrainz',url:'https://musicbrainz.org/artist/'+profile.id};
+  const data=sharedProfiles.readProfile({...profile,source,artistDetails:[
+    {label:'Members',value:'<i>One</i>\nTwo'}, {label:'Genres',value:'Rock · Soul'}],
+    fields:[{key:'genres',label:'Genres',value:'Rock · Soul',source}]},'artist')!;
+  assert.equal(data.artistDetails?.[0]?.value,'One\nTwo');
+  assert.equal(sharedProfiles.additionalFields(data,data.artistDetails!.map(field=>field.value)).length,0);
 });

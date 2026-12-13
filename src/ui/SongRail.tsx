@@ -9,8 +9,8 @@ const amplitudes = [2, 2, 3, 5, 8, 10, 7, 5, 4, 2, 4, 3, 2, 2, 3, 4];
 const period = spacing * amplitudes.length;
 
 /** One repeating groove, clipped at the playhead. The native slider above owns all input. */
-export const SongRail = memo(function SongRail({ seconds, duration, running, rate = 1, compact = false }: {
-  seconds: number; duration: number; running: boolean; rate?: number; compact?: boolean;
+export const SongRail = memo(function SongRail({ identity, seconds, duration, running, rate = 1, compact = false }: {
+  identity: string; seconds: number; duration: number; running: boolean; rate?: number; compact?: boolean;
 }) {
   const { colors, reducedMotion } = useCadenceTheme();
   const [width, setWidth] = useState(0);
@@ -27,7 +27,7 @@ export const SongRail = memo(function SongRail({ seconds, duration, running, rat
       easing: Easing.linear, useNativeDriver: true, isInteraction: false });
     motion.start();
     return () => motion.stop();
-  }, [head, ratio, duration, rate, animate]);
+  }, [identity, head, ratio, duration, rate, animate]);
   useEffect(() => {
     phase.setValue(0);
     if (!animate) return;
@@ -60,14 +60,14 @@ export const SongRail = memo(function SongRail({ seconds, duration, running, rat
           </Animated.View>
         </Animated.View>
       </View>
-      <Animated.View style={[styles.head, { backgroundColor: colors.text, transform: [{ translateX: offset }] }]} />
+      {!compact && <Animated.View style={[styles.head, { backgroundColor: colors.text, transform: [{ translateX: offset }] }]} />}
     </>}
   </View>;
 });
 
 const styles = StyleSheet.create({
   bounds: { position: 'absolute', top: 12, height: 24, left: 16, right: 16 },
-  compact: { top: -7, left: 8, right: 8, transform: [{ scaleY: .42 }] },
+  compact:{top:-4,left:0,right:4,transform:[{scaleY:.66}]},
   crop: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   head: { position: 'absolute', left: -5, top: 7, height: 10, width: 10, borderRadius: 5 },
 });

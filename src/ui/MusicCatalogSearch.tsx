@@ -1,5 +1,11 @@
+import type { SearchHelp } from '../discovery/search-help';
+import { CatalogSelection, PlaylistTracks } from './MusicSourceResults';
+import { ArtistCatalog } from './ArtistCatalog';
+import { UnifiedMusicResults } from './UnifiedMusicResults';
+import type { Hit } from '../discovery/unified-music';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Linking, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Linking, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import { fetch } from 'expo/fetch';
 import { createMusicBrowse, validMusicTerm, type CatalogFilter, type PublicMusicItem, type MusicBrowse } from '../discovery/public-music';
 import type { ProviderReview } from '../music-requests/catalog-review';
@@ -21,9 +27,38 @@ const browseCatalog = createMusicBrowse(fetch as unknown as DirectoryFetch);
 const captions = { all: 'All', artist: 'Artists', album: 'Albums', song: 'Songs' };
 type LocalCovers = Map<string, {id: string; kind:'tracks'|'albums'}>;
 const artworkKey = (artist:string,album:string) => JSON.stringify([artist.trim().toLocaleLowerCase(), album.trim().toLocaleLowerCase()]);
-interface Props { query: string; libraryItems?: CatalogEntry[]; actions: MusicRequestActions; onRequests(): void;
+interface Props { help?: SearchHelp; query: string; attempt?: number; libraryItems?: CatalogEntry[]; actions: MusicRequestActions; onRequests(): void;
   renderProvider(review: ProviderReview, browseArtists: () => void): React.ReactElement }
-export function MusicCatalogSearch({ query, renderProvider, actions, onRequests, libraryItems }: Props) {
+export function MusicCatalogSearch(props: Props) {
+  const [filter, setFilter] = useState<CatalogFilter>('all');
+  return <CatalogWorkspace key={JSON.stringify([props.query,props.attempt,props.actions.scopeKey])} {...props} filter={filter} change={setFilter}/>;
+}
+function CatalogWorkspace(props:Props & {filter:CatalogFilter;change(filter:CatalogFilter):void}) {
+  const [chosen,setChosen]=useState<Hit|'server'>();
+  const close=React.useCallback(()=>setChosen(undefined),[]);
+  useEffect(()=>{
+    if (!chosen || chosen==='server' || chosen.source==='Apple Music' || 'artist' in chosen) return;
+    const sub=BackHandler.addEventListener('hardwareBackPress',()=>{close();return true;});
+    return ()=>sub.remove();
+  },[chosen,close]);
+  function open(hit:Hit) {
+    if (hit.source==='YouTube' && hit.item.kind==='video') props.actions.onYouTubeVideo?.(hit.item.id);
+    else setChosen(hit);
+  }
+  return <View style={styles.flex}>
+    <View style={[styles.flex,!!chosen && {display:'none'}]} importantForAccessibility={chosen?'no-hide-descendants':'auto'} accessibilityElementsHidden={!!chosen}>
+      <UnifiedMusicResults help={props.help} active={!chosen} query={props.query} filter={props.filter} change={props.change} actions={props.actions} open={open} server={()=>setChosen('server')}/>
+    </View>
+    {chosen && (chosen==='server' || chosen.source==='Apple Music') && <AppleCatalog {...props} initial={chosen==='server' ? undefined : chosen.item}
+      onClose={close} onArtists={()=>{props.change('artist');close();}}/>}
+    {chosen && chosen!=='server' && chosen.source==='MusicBrainz' && ('artist' in chosen
+      ? <ArtistCatalog route={{name:chosen.artist.name,exact:chosen.artist}} actions={props.actions} onClose={close} onRequests={props.onRequests}
+          renderRelease={release=><CatalogSelection row={{id:release.groupId,kind:'album',artist:release.artist,title:release.album,year:release.year}} actions={props.actions} onBack={close} onRequests={props.onRequests}/>} />
+      : <CatalogSelection row={chosen.item} actions={props.actions} onBack={close} onRequests={props.onRequests}/>)}
+    {chosen && chosen!=='server' && chosen.source==='YouTube' && <PlaylistTracks playlist={chosen.item} actions={props.actions} close={close}/>}
+  </View>;
+}
+function AppleCatalog({ query, renderProvider, actions, onRequests, libraryItems, initial, onClose, onArtists }: Props & {initial?:PublicMusicItem;onClose():void;onArtists():void}) {
   const covers = useMemo(() => {
     const result: LocalCovers = new Map();
     for (const item of libraryItems ?? []) {
@@ -57,12 +92,16 @@ export function MusicCatalogSearch({ query, renderProvider, actions, onRequests,
     const listener = BackHandler.addEventListener('hardwareBackPress', stepBack);
     return () => listener.remove();
   }, [review, reviewSelection, selection, artist, album]);
+  const [initialized,setInitialized]=useState(false);
+  useEffect(()=>{ if (initial) choose(initial); else setReview({term:query}); setInitialized(true); },[]);
+  useEffect(()=>{if(initialized && !review && !selection && !album && !artist) onClose();},[initialized,review,selection,album,artist,onClose]);
+  if (!initialized || !review && !selection && !album && !artist) return null;
   const activeFilter = artist ? artistFilter : filter;
   if (selection && reviewSelection) return <SelectedReleases
     releases={selection.map(item => ({storefrontId:item.id,album:item.title,artist:item.artist,year:item.year}))}
     actions={actions} onBack={() => setReviewSelection(false)} onRequests={onRequests} />;
   function browseArtists() {
-    setReview(undefined); setFilter('artist'); setArtist(undefined); setAlbum(undefined); setSelection(undefined);
+    onArtists();
   }
   if (review) return <View style={styles.flex}><View style={styles.subhead}>
     <IconButton name="back" label="Back to catalog results" onPress={() => setReview(undefined)} />
@@ -141,6 +180,7 @@ function ResultList({ route, covers, header, selection, selectedId, onPick, onAl
   const [items, setItems] = useState<PublicMusicItem[]>([]), [status, setStatus] = useState<'loading'|'ready'|'failed'|'end'>('loading');
   const [matchedTerm, setMatchedTerm] = useState<string>();
   const cursor = useRef<number | undefined>(0), request = useRef<AbortController | undefined>(undefined);
+  const previousPage = useRef<Awaited<ReturnType<typeof browseCatalog>> | undefined>(undefined);
   const fingerprints = useRef(new Set<string>()), blocked = useRef(false);
   async function load(retry = false) {
     const offset = cursor.current;
@@ -148,8 +188,9 @@ function ResultList({ route, covers, header, selection, selectedId, onPick, onAl
     const controller = new AbortController(); request.current = controller;
     blocked.current = false; setStatus('loading');
     try {
-      const page = await browseCatalog(matchedTerm && offset ? { ...route, term: matchedTerm } : route, offset, controller.signal);
+      const page = await browseCatalog(route, offset, controller.signal, previousPage.current);
       if (controller.signal.aborted) return;
+      previousPage.current = page;
       if (page.album) onAlbum(page.album);
       if (!offset) setMatchedTerm(page.matchedTerm);
       cursor.current = fingerprints.current.has(page.fingerprint) ? undefined : page.next;

@@ -2,6 +2,7 @@ import { readAppleDirectory, type DirectoryFetch } from './apple-directory';
 import { plain, publicUrl } from '../metadata/provider';
 import { directoryCoverUrl } from './public-podcasts';
 import { relevance, similarSpelling } from './spelling';
+import { MusicQuery } from './music-query';
 import { readPublicDirectory } from './public-directory';
 
 export type CatalogFilter = 'all' | 'artist' | 'album' | 'song';
@@ -11,7 +12,7 @@ export interface PublicMusicItem {
   count?: number; duration?: number; artwork?: {id: number; url: string}; catalogUrl?: string;
 }
 export interface MusicBrowse { term: string; filter: CatalogFilter; artist?: PublicMusicItem; album?: PublicMusicItem }
-export interface MusicPage { items: PublicMusicItem[]; next?: number; fingerprint: string; album?: PublicMusicItem; matchedTerm?: string }
+export interface MusicPage { items: PublicMusicItem[]; next?: number; fingerprint: string; album?: PublicMusicItem; matchedTerm?: string; directNext?: number; suggestedNext?: number }
 export const validMusicTerm = (s: string) => s.trim().length >= 2 && s.trim().length <= 160 && !/:\/\/|[\u0000-\u001f]/.test(s);
 const id = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0;
 const pageSize = 24;
@@ -51,6 +52,8 @@ export function createMusicBrowse(fetcher: DirectoryFetch, now = Date.now) {
         data?: { name?: unknown; title?: unknown; title_short?: unknown; artist?: {name?: unknown}; album?: {title?: unknown} }[]
       };
       if (!Array.isArray(raw?.data)) return;
+      const query = new MusicQuery(term);
+      let best: {score: number; correction?: string} = {score: 0};
       for (const row of raw.data.slice(0, 8)) {
         // A live/remastered edition can supply a spelling, but never the identity to request.
         const base = plain(row?.title, 250).replace(/\s*\((?:live|remastered|deluxe|expanded)\b[^)]*\)$/i, '');
@@ -58,13 +61,22 @@ export function createMusicBrowse(fetcher: DirectoryFetch, now = Date.now) {
           ...(filter === 'all' ? [row?.artist?.name, row?.album?.title] : [])];
         const match = names.find((name): name is string => similarSpelling(term, name));
         if (match) return match;
+        const credit = plain(row?.artist?.name, 250);
+        const candidate = query.match(filter === 'artist' ? plain(row?.name, 250) : base, credit, plain(row?.title_short, 250));
+        if (candidate.correction && candidate.score > best.score) best = candidate;
       }
+      return best.correction;
     } catch { /* The literal catalog response remains available. */ }
   }
   async function search(browse: MusicBrowse, offset: number, signal?: AbortSignal): Promise<MusicPage> {
-    const { filter, artist, album } = browse;
+    const { artist, album } = browse;
+    // The mixed storefront window can omit records present in each independent search.
+    // Once full, request one complete category per continuation, reusing cached pages.
+    const categories = ['artist', 'album', 'song'] as const;
+    const expanded = !album && !artist && browse.filter === 'all' && offset >= 200;
+    const filter = expanded ? categories[offset - 200] : browse.filter;
     const term = (artist?.title ?? browse.term).trim();
-    if ((!album && !validMusicTerm(term)) || !Number.isSafeInteger(offset) || offset < 0 || offset >= 200 || (album && !id(album.albumId)))
+    if ((!album && !validMusicTerm(term)) || !Number.isSafeInteger(offset) || offset < 0 || !filter || (!expanded && offset >= 200) || (album && !id(album.albumId)))
       throw new Error('Enter an artist, album or song title.');
     const limit = Math.min(200, offset ? offset * 2 : pageSize);
     const url = new URL('https://itunes.apple.com/' + (album ? 'lookup' : 'search'));
@@ -72,7 +84,7 @@ export function createMusicBrowse(fetcher: DirectoryFetch, now = Date.now) {
       { term, media: 'music', entity: entities[filter], limit: String(limit) };
     if (artist && !album) params.attribute = 'artistTerm';
     for (const [k,v] of Object.entries({ country: 'US', ...params })) url.searchParams.set(k, v);
-    const key = JSON.stringify([url.href, artist?.id]);
+    const key = JSON.stringify([url.href, artist?.id, expanded]);
     const hit = recent.get(key);
     if (hit && hit.until > now()) return hit.page;
     const raw = await readAppleDirectory(fetcher, url, signal, 1024 * 1024);
@@ -83,15 +95,27 @@ export function createMusicBrowse(fetcher: DirectoryFetch, now = Date.now) {
       (!artist || album || row.artistId === artist.id) && (album || filter === 'all' || row.kind === filter))
       .map(row => albumRecord ? { ...row, albumArtist: albumRecord.artist } : row);
     const page = { items: [...new Map(items.map(row => [row.key, row])).values()],
-      next: !album && limit < 200 && raw.results.length >= limit ? limit : undefined,
-      fingerprint: parsed.map(row => row.key).join(' '), album: albumRecord };
+      next: expanded ? (offset < 202 ? offset + 1 : undefined)
+        : !album && raw.results.length >= limit && (limit < 200 || !artist && filter === 'all') ? limit : undefined,
+      fingerprint: filter + '/' + parsed.map(row => row.key).join(' '), album: albumRecord };
     if (!signal?.aborted) {
       recent.set(key, { until: now() + 5 * 60_000, page });
       if (recent.size > 60) recent.delete(recent.keys().next().value!);
     }
     return page;
   }
-  return async (browse: MusicBrowse, offset = 0, signal?: AbortSignal): Promise<MusicPage> => {
+  function combine(matchedTerm: string, direct?: MusicPage, suggested?: MusicPage): MusicPage {
+    const items = [...new Map([...(suggested?.items ?? []), ...(direct?.items ?? [])].map(item => [item.key, item])).values()];
+    return { items, matchedTerm, next: direct?.next ?? suggested?.next, directNext: direct?.next,
+      suggestedNext: suggested?.next, fingerprint: JSON.stringify([direct?.fingerprint, suggested?.fingerprint]) };
+  }
+  return async (browse: MusicBrowse, offset = 0, signal?: AbortSignal, prior?: MusicPage): Promise<MusicPage> => {
+    if (offset && prior?.matchedTerm && !browse.artist && !browse.album) {
+      const direct = prior.directNext == null ? undefined : await search(browse, prior.directNext, signal);
+      const suggested = prior.suggestedNext == null ? undefined
+        : await search({ ...browse, term: prior.matchedTerm }, prior.suggestedNext, signal);
+      return combine(prior.matchedTerm, direct, suggested);
+    }
     const page = await search(browse, offset, signal);
     if (browse.artist || browse.album || offset || signal?.aborted) return page;
     const scores = page.items.map(item => ({ item, score: relevance(browse.term, item.title, item.artist, item.album) }));
@@ -103,8 +127,7 @@ export function createMusicBrowse(fetcher: DirectoryFetch, now = Date.now) {
     try {
       const corrected = await search({ ...browse, term: matchedTerm }, 0, signal);
       if (corrected.items.some(item => relevance(matchedTerm, item.title, item.artist, item.album))) {
-        const items = [...new Map([...corrected.items, ...page.items].map(item => [item.key, item])).values()];
-        return { ...corrected, items, matchedTerm };
+        return combine(matchedTerm, page, corrected);
       }
     } catch { /* The initial results remain usable if the optional alternate lookup fails. */ }
     return page;

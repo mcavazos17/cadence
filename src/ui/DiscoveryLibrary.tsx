@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, AppState, BackHandler, FlatList, ImageBackground, Linking, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { MediaRowsSkeleton } from './LoadingSkeleton';
+import { ActivityIndicator, AppState, BackHandler, ImageBackground, Linking, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ReleaseRequestActions } from '../music-requests/selected-releases';
 import { moodIds, savedTracksId, type MixMood, type PlayableDiscoveryTrack, type SuggestedRelease } from '../session/discovery-wire';
@@ -13,10 +15,11 @@ import { RediscoveryMix, type RediscoveryApi } from './RediscoveryMix';
 import { rediscoveryTitle } from './spotify-history-label';
 import type { RecordingReviewApi } from '../session/liked-review';
 import { useCadenceTheme } from './theme';
+import type { MusicQueue } from '../playback/music-continuation';
 
 interface Props {
   api: DiscoveryApi; reviewApi?: RecordingReviewApi; historyApi?:RediscoveryApi; initial: 'weekly' | 'imports' | 'liked' | 'rediscovery'; embedded?: boolean; supported: boolean; supportsMood: boolean; actions: ReleaseRequestActions;
-  play: (tracks: PlayableDiscoveryTrack[], stillHere: () => boolean, shuffle?:boolean) => Promise<void>; onBack: () => void;
+  play: (queue: MusicQueue<PlayableDiscoveryTrack>, stillHere: () => boolean, shuffle?:boolean) => Promise<void>; onBack: () => void;
 }
 const moodLabels: Record<MixMood, string> = { chill: 'Chill', focus: 'Focus', energize: 'Energize' };
 const tabLabels = { weekly: 'This week', mood: 'By mood', imports: 'From Spotify' } as const;
@@ -109,7 +112,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
   async function start(index: number) {
     if (preparing.current) return;
     const queue = discoveryQueue(state.rows, index);
-    if (!queue.length) return;
+    if (!queue.items.length) return;
     preparing.current = true; setPlaying(true); setPlayError(false);
     try { await play(queue, () => alive.current); } catch { if (alive.current) setPlayError(true); }
     finally { preparing.current = false; if (alive.current) setPlaying(false); }
@@ -204,7 +207,7 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
   }
   return <><FlatList key={state.playableOnly ? 'playable' : 'all'} data={state.rows} keyExtractor={(row, i) => row.type === 'playlist' ? row.item.id : row.type === 'suggestion' ? row.item.releaseGroupId :
     row.type === 'pick' ? row.item.trackId : String(i) + ':' + row.item.key} renderItem={render} contentContainerStyle={styles.body}
-    refreshing={state.loading && state.loaded && !state.rows.length} onRefresh={() => void browser.refresh()}
+    refreshing={!!state.refreshing} onRefresh={() => void browser.refresh()}
     onEndReachedThreshold={0.4} onEndReached={() => { if (!state.playableOnly && !state.error && state.next !== undefined) void browser.load(true); }}
     ListHeaderComponent={<View style={styles.header}>
       {likedHeader}
@@ -244,9 +247,9 @@ function Collection({ api, view, open, review, onMissingLikes, onRediscovery, mi
       </View> : null}
       {playError ? <Notice error message="This recording could not be played. Refresh to check its current library match." /> : null}
     </View>}
-    ListEmptyComponent={state.loaded && !state.error && !state.loading && state.next === undefined ? <Label tone="secondary">{empty}</Label> : undefined}
+    ListEmptyComponent={!state.loaded && !state.error ? <MediaRowsSkeleton label="Loading music" /> : state.loaded && !state.error && !state.loading && state.next === undefined ? <Label tone="secondary">{empty}</Label> : undefined}
     ListFooterComponent={state.error ? <Notice error message={state.error} actionLabel="Retry" action={() => void browser.load(state.failedMore)} /> :
-      state.loading ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading music" /> :
+      state.loading && state.loaded && !state.refreshing ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading music" /> :
       state.next !== undefined ? <ActionButton secondary label={state.playableOnly ? 'Find more playable songs' : 'Load more'} onPress={() => void browser.load(true)} /> : undefined} /></>;
 }
 const styles = StyleSheet.create({

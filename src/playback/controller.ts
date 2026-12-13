@@ -4,6 +4,7 @@ import type {
   PlaybackSnapshot,
   QueueItem,
   PlaybackControls,
+  SavedQueueControls,
   RepeatMode,
   SleepTimerRequest,
 } from '../contracts/playback';
@@ -26,12 +27,13 @@ export interface NativePlaybackDriver {
   /** True only when the driver obtains current authorization natively for every network open. */
   readonly renewsSourceAuthorization?: boolean;
   initialize(): Promise<void>;
-  setQueue(items: readonly MediaQueueItem[], index: number, startSeconds?: number): void | Promise<void>;
+  setQueue(items: readonly MediaQueueItem[], index: number, startSeconds?: number, restoredControls?: SavedQueueControls): void | Promise<void>;
+  confirmRestoredQueue?(): void;
   subscribe(listener: (status: NativePlaybackStatus) => void): () => void;
   play(): void;
   pause(): void;
   seek(seconds: number): Promise<void>;
-  skipTo(index: number): void;
+  skipTo(index: number): void | Promise<void>;
   next(): void;
   previous(): void;
   setRate(rate: number): void | Promise<void>;
@@ -44,6 +46,7 @@ export interface NativePlaybackDriver {
 }
 
 export const MAX_PROOF_QUEUE_ITEMS = 100;
+const RESTORE_READY_TIMEOUT_MS = 30_000;
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const musicStreamPath = new RegExp(`^/api/mobile/v1/tracks/${UUID}/stream$`);
 const podcastStreamPath = new RegExp(`^/api/mobile/v1/podcasts/episodes/${UUID}/stream$`);
@@ -244,11 +247,55 @@ export function createPlaybackController(
       return false;
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    setQueue(items, index = 0, startSeconds = 0, resumePreparedBook = false) {
+    async restoreQueue(items, index, position, controls, stillCurrent) {
+      if (!stillCurrent() || snapshot.queue.length) return false;
+      const installed = this.setQueue(items, index, position, false, controls);
+      const requestedRevision = revision;
+      const owns = () => requestedRevision === revision && stillCurrent();
+      try {
+        await installed;
+        if (!owns()) return false;
+        // ExoPlayer.prepare() returns before the decoder opens the source. Wait
+        // outside the command lane so a new queue can supersede a slow startup.
+        const ready = await new Promise<boolean>((resolve, reject) => {
+          const finish = (error?: PlaybackCommandError) => {
+            clearTimeout(timeout);
+            listeners.delete(inspect);
+            if (!owns()) resolve(false);
+            else if (error) reject(error);
+            else resolve(true);
+          };
+          const inspect = () => {
+            if (!owns()) finish();
+            else if (snapshot.status === 'error') finish(new PlaybackCommandError(snapshot.error?.code ?? 'native_error'));
+            else if (snapshot.status === 'paused' || snapshot.status === 'playing') finish();
+          };
+          const timeout = setTimeout(() => finish(new PlaybackCommandError('native_error')), RESTORE_READY_TIMEOUT_MS);
+          listeners.add(inspect);
+          inspect();
+        });
+        if (!ready || !owns()) return false;
+        // RSS duration starts as a publisher estimate. Clamp only after a real
+        // decoder duration is available for the same selected item.
+        if (snapshot.index === index && items[index]?.durationKind === 'estimate' &&
+            snapshot.durationSeconds > 0 && position > snapshot.durationSeconds) await this.seek(snapshot.durationSeconds);
+        if (!owns()) return false;
+        if (snapshot.status === 'error') throw new PlaybackCommandError(snapshot.error?.code ?? 'native_error');
+        driver.confirmRestoredQueue?.();
+        return true;
+      } catch (error) {
+        if (!owns()) return false;
+        await this.stop();
+        throw error;
+      }
+    },
+    setQueue(items, index = 0, startSeconds = 0, resumePreparedBook = false, restoredControls) {
       const requestedRevision = ++revision;
       return execute(async () => {
         if (requestedRevision !== revision) return;
         const copied = copyAndValidate(items, now());
+        const controls = restoredControls ? controlsFromNative({ ...restoredControls, sleep: { mode: 'off' } }) : DEFAULT_CONTROLS;
+        if (!controls) throw new PlaybackCommandError('invalid_control');
         if (!Number.isInteger(index) || index < 0 || (copied.length > 0 && index >= copied.length) ||
           !Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > MAX_POSITION_SECONDS) {
           throw new PlaybackCommandError('invalid_source');
@@ -280,18 +327,25 @@ export function createPlaybackController(
         privateQueue = copied;
         terminal = false;
         publish({ queue: Object.freeze(copied.map(displayItem)), index, status: 'loading', positionSeconds: startSeconds,
-          durationSeconds: copied[index]!.durationKind === 'estimate' ? 0 : copied[index]!.durationSeconds ?? 0, controls: DEFAULT_CONTROLS });
-        await driver.setQueue(copied, index, startSeconds);
+          durationSeconds: copied[index]!.durationKind === 'estimate' ? 0 : copied[index]!.durationSeconds ?? 0, controls });
+        await driver.setQueue(copied, index, startSeconds, restoredControls);
       });
     },
     play: () => execute(() => { ensureValid(); if (privateQueue.length) driver.play(); }),
-    selectQueueItem: (index, expectedId) => execute(() => {
+    selectQueueItem: (index, expectedId, play = true, startSeconds) => execute(async () => {
       if (!Number.isInteger(index) || !privateQueue[index] || privateQueue[index]!.id !== expectedId) {
         throw new PlaybackCommandError('invalid_control');
       }
       ensureValid(index);
-      if (index !== snapshot.index) driver.skipTo(index);
-      driver.play();
+      if (startSeconds !== undefined && (!Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > MAX_POSITION_SECONDS)) {
+        throw new PlaybackCommandError('invalid_control');
+      }
+      const requestedRevision = revision;
+      if (!play) driver.pause();
+      if (index !== snapshot.index) await driver.skipTo(index);
+      if (requestedRevision !== revision) return;
+      if (startSeconds !== undefined) await driver.seek(startSeconds);
+      if (play && requestedRevision === revision) driver.play();
     }),
     pause: () => execute(() => { if (privateQueue.length) driver.pause(); }),
     seek: seconds => execute(async () => {

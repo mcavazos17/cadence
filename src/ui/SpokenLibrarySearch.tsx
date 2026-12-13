@@ -1,11 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import type { SpokenEntry } from '../session/spoken';
 import { ActionButton, IconButton, Label, Notice, Title } from './components';
 import type { SpokenBrowserActions } from './SpokenBrowser';
+import { MediaRowsSkeleton } from './LoadingSkeleton';
 import { SpokenArtwork } from './SpokenArtwork';
 import { useCadenceTheme } from './theme';
 import { useSpokenShelf } from './use-spoken-shelf';
+
+// Each request function belongs to one identity and Library refresh generation.
+type ShelfRequest = SpokenBrowserActions['request'];
+const searchReaders = new WeakMap<ShelfRequest, ShelfRequest>();
+function cachedSearchReader(request: ShelfRequest) {
+  const existing = searchReaders.get(request);
+  if (existing) return existing;
+  const pages = new Map<string, { expires: number; result: Promise<unknown> }>();
+  const read = (path: string) => {
+    const cached = pages.get(path);
+    if (cached && cached.expires > Date.now()) return cached.result;
+    pages.delete(path);
+    if (pages.size >= 64) pages.delete(pages.keys().next().value!);
+    const result = request(path).catch(error => {
+      if (pages.get(path)?.result === result) pages.delete(path);
+      throw error;
+    });
+    pages.set(path, { expires: Date.now() + 30_000, result });
+    return result;
+  };
+  searchReaders.set(request, read);
+  return read;
+}
 
 export function SpokenLibrarySearch({ kind, actions, offlineBooks, onOpen, onBack }: {
   kind: 'books' | 'podcasts'; actions: SpokenBrowserActions; offlineBooks: readonly SpokenEntry[];
@@ -15,8 +40,9 @@ export function SpokenLibrarySearch({ kind, actions, offlineBooks, onOpen, onBac
   const { colors, material } = useCadenceTheme();
   const books = kind === 'books';
   const imported = !actions.offline && actions.capabilities.includes('spoken-collections');
-  const collections = useSpokenShelf(books ? 'books' : 'shows', imported, actions.request);
-  const feeds = useSpokenShelf('feeds', !books && !actions.offline && actions.capabilities.includes('podcast-rss'), actions.request);
+  const request = cachedSearchReader(actions.request);
+  const collections = useSpokenShelf(books ? 'books' : 'shows', imported, request);
+  const feeds = useSpokenShelf('feeds', !books && !actions.offline && actions.capabilities.includes('podcast-rss'), request);
   const text = query.trim().toLocaleLowerCase();
   const { pager, state } = collections;
   useEffect(() => {
@@ -37,7 +63,7 @@ export function SpokenLibrarySearch({ kind, actions, offlineBooks, onOpen, onBac
       if (feeds.state.error) void feeds.pager.refresh();
     }} actionLabel="Try again" />}
     <FlatList data={rows} keyExtractor={item => item.kind + item.id} keyboardShouldPersistTaps="handled"
-      ListEmptyComponent={error ? undefined : <Label tone="secondary">{loading ? 'Searching your library…' : 'No matches in your library.'}</Label>}
+      ListEmptyComponent={error ? undefined : loading ? <MediaRowsSkeleton label="Searching your library" /> : <Label tone="secondary">No matches in your library.</Label>}
       ListFooterComponent={!text && state.next ? <ActionButton secondary busy={state.loadingMore} label="Load more" onPress={() => void pager.more()} /> : undefined}
       renderItem={({item}) => <Pressable accessibilityRole="button" onPress={() => onOpen(item)} style={styles.row}>
         <SpokenArtwork title={item.title} artworkRef={item.artworkRef} size={48} book={books} bookId={books ? item.id : undefined} />

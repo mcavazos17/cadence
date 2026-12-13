@@ -39,14 +39,31 @@ test('playlist and next-page parsing rejects invalid IDs, cyclic cursors and pla
 test('weekly and playlist playback preserve edition, order and repeated tracks, skipping unresolved rows', async () => {
   const list = new DiscoveryBrowser({ kind: 'playlist', playlist }, api);
   await list.load();
-  assert.deepEqual(discoveryQueue(list.getSnapshot().rows, 0).map(t => t.assetId), [id(7), id(7)]);
-  assert.deepEqual(discoveryQueue(list.getSnapshot().rows, 2).map(t => t.assetId), [id(7)]);
+  const first = discoveryQueue(list.getSnapshot().rows, 0);
+  assert.deepEqual(first.items.map(t => t.assetId), [id(7), id(7)]);
+  assert.equal(first.index, 0);
+  assert.deepEqual(discoveryQueue(list.getSnapshot().rows, 2), { items: first.items, index: 1 });
   const weekly = new DiscoveryBrowser({ kind: 'weekly' }, api);
   await weekly.load();
   assert.equal(weekly.getSnapshot().week, week.weekOf);
-  assert.equal(discoveryQueue(weekly.getSnapshot().rows, 0)[0]!.title, 'Signal');
+  assert.equal(discoveryQueue(weekly.getSnapshot().rows, 0).items[0]!.title, 'Signal');
 });
 const likedView: DiscoveryView = { kind: 'playlist', playlist: { ...playlist, id: savedTracksId, kind: 'savedTracks', trackCount: 1262 } };
+test('server-filtered likes follow sparse source offsets with one read per action', async () => {
+  const calls: number[] = [];
+  const browser = new DiscoveryBrowser(likedView, { ...api, capabilities: ['spotify-playable-pages'],
+    discoveryPlaylistTracks: async (_, offset = 0, take = 50, playable) => {
+      assert.equal(playable, true);
+      calls.push(offset);
+      return discoveryPage({ items: [{ ...track, key: 's' + offset }], nextOffset: offset === 0 ? 1179 : null },
+        offset, discoverySlot, take, true);
+    } });
+  await browser.selectPlayableOnly(true);
+  assert.deepEqual(calls, [0]);
+  await browser.load(true);
+  assert.deepEqual(calls, [0, 1179]);
+  assert.equal(browser.getSnapshot().rows.length, 2);
+});
 test('playable likes scans across the entire collection on demand and reuses both views until refresh', async () => {
   const wanted = [10, 98, 289, 511, 732, 999, 1261];
   const likes = Array.from({ length: 1262 }, (_, n) => wanted.includes(n)
@@ -65,7 +82,7 @@ test('playable likes scans across the entire collection on demand and reuses bot
   const result = browser.getSnapshot();
   assert.equal(result.checked, likes.length);
   assert.equal(result.next, undefined);
-  assert.deepEqual(discoveryQueue(result.rows, 0).map(t => t.assetId), wanted.map(n => id(n + 500)));
+  assert.deepEqual(discoveryQueue(result.rows, 0).items.map(t => t.assetId), wanted.map(n => id(n + 500)));
   assert.deepEqual(offsets, [0, 50, 150, 250, 350, 450, 550, 650, 750, 850, 950, 1050, 1150, 1250]);
   await browser.selectPlayableOnly(false);
   assert.equal(browser.getSnapshot().rows.length, 50);
@@ -124,13 +141,13 @@ test('Liked Songs opens the exact exported Spotify track for missing and ambiguo
   for (const status of ['missing', 'ambiguous']) {
     const row = { type: 'slot' as const, item: discoverySlot({ ...missing, spotifyUri, status }) };
     assert.equal(likedSongLink(liked, row), 'https://open.spotify.com/track/' + spotifyId);
-    assert.deepEqual(discoveryQueue([row], 0), []);
+    assert.deepEqual(discoveryQueue([row], 0).items, []);
     assert.equal(likedSongLink({ kind: 'playlist', playlist: { ...playlist, name: 'Liked Songs' } }, row), undefined);
     assert.equal(likedSongLink({ kind: 'missing' }, row), undefined);
   }
   const local = { type: 'slot' as const, item: discoverySlot({ ...track, spotifyUri }) };
   assert.equal(likedSongLink(liked, local), undefined);
-  assert.equal(discoveryQueue([local], 0)[0]?.assetId, track.assetId);
+  assert.equal(discoveryQueue([local], 0).items[0]?.assetId, track.assetId);
   for (const invalid of [undefined, 123, 'https://open.spotify.com/track/' + spotifyId, 'spotify:local:' + spotifyId,
     spotifyUri + '\n', spotifyUri + '?si=share', spotifyUri.slice(0, -1), spotifyUri.slice(0, -1) + '/', 'spotify:track:' + 'é'.repeat(22)]) {
     const slot = discoverySlot({ ...missing, spotifyUri: invalid });
@@ -148,8 +165,10 @@ test('mood mixes preserve ranked order and begin playback at the selected song',
   await model.load();
   assert.deepEqual(selections, ['focus']);
   const rows = model.getSnapshot().rows;
-  assert.deepEqual(discoveryQueue(rows, 0).map(row => row.trackId), [id(6), id(9)]);
-  assert.deepEqual(discoveryQueue(rows, 1).map(row => row.assetId), [id(10)]);
+  assert.deepEqual(discoveryQueue(rows, 0).items.map(row => row.trackId), [id(6), id(9)]);
+  const selected = discoveryQueue(rows, 1);
+  assert.deepEqual(selected.items.map(row => row.assetId), [id(7), id(10)]);
+  assert.equal(selected.index, 1);
   assert.deepEqual(discoveryMood({ mood: 'energize', items: [] }, 'energize').items, []);
   assert.throws(() => discoveryMood({ mood: 'chill', items }, 'focus'));
   assert.throws(() => discoveryMood({ mood: 'focus', items: [{ ...items[0], assetId: null }] }, 'focus'));
@@ -238,4 +257,24 @@ test('protected discovery uses the enrolled server, capability checks, and exact
   await assert.rejects(session.discoveryMood('../capabilities' as MixMood));
   await assert.rejects(session.discoveryPlaylistTracks('not-an-id')); await assert.rejects(session.discoveryMissing(-5)); assert.equal(calls.length, 4);
   assert.deepEqual((await session.discoveryPlaylistTracks(savedTracksId)).items, []);
+});
+
+test('pulling playable Likes preserves the selected rows on failure and replaces them on a successful retry', async () => {
+  let reject!: (failure: Error) => void;
+  let requests = 0;
+  const browser = new DiscoveryBrowser(likedView, {...api, capabilities:['spotify-playable-pages'],
+    discoveryPlaylistTracks: async () => {
+      if (++requests === 2) return new Promise((_resolve, fail) => { reject = fail; });
+      return {items:requests === 1 ? [track] : []};
+    }});
+  await browser.selectPlayableOnly(true);
+  const first = browser.getSnapshot().rows;
+  assert.equal(first.length,1);
+  const pending = browser.refresh();
+  assert.equal(browser.getSnapshot().refreshing,true);
+  assert.equal(browser.getSnapshot().rows,first);
+  reject(Error('Disconnected')); await pending;
+  assert.equal(browser.getSnapshot().refreshing,false);
+  assert.equal(browser.getSnapshot().rows,first);
+  await browser.refresh(); assert.deepEqual(browser.getSnapshot().rows,[]);
 });

@@ -1,8 +1,9 @@
 import React, { memo, useEffect, useState } from 'react';
-import { Image, Linking, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Image, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { artworkScope } from '../artwork/cache';
 import { musicMetadataGeneration, sharedArtistProfile } from '../metadata/native';
-import { biographyLead, type Attribution, type MusicProfile } from '../metadata/provider';
+import { biographyLead, type MusicProfile } from '../metadata/provider';
+import { MetadataCredits, type CreditLine } from './MetadataCredits';
 import { useProfileImage } from './ArtistProfile';
 import { Label } from './components';
 import { Icon } from './Icons';
@@ -41,9 +42,9 @@ export const PlayerArtistCard = memo(function PlayerArtistCard({ artist, artistI
   const profile = record?.key === key ? record.profile : undefined;
   const portrait = useProfileImage(profile, true, artistId);
   const description = profile?.description ? biographyLead(profile.description) : profile?.facts;
-  const credits: Attribution[] = [];
-  if (description && profile) credits.push(profile.descriptionCredit ?? profile.source);
-  if (portrait.loaded && profile?.image) credits.push(profile.image.credit);
+  const credits: CreditLine[] = [];
+  if (description && profile) credits.push({ role: profile.description ? 'Biography excerpt' : 'Artist details', credit: profile.descriptionCredit ?? profile.source });
+  if (portrait.loaded && profile?.image) credits.push({ role: 'Photo', credit: profile.image.credit });
   return <View style={styles.artistSection}>
     <Pressable disabled={!onOpen} onPress={onOpen} accessibilityRole={onOpen ? 'button' : undefined}
       accessibilityLabel={onOpen ? 'Open artist profile for ' + artist : undefined} style={[styles.card, fontScale > 1.3 && styles.largeCard]}>
@@ -56,12 +57,7 @@ export const PlayerArtistCard = memo(function PlayerArtistCard({ artist, artistI
         {description ? <Label numberOfLines={3} style={styles.description}>{description}</Label> : null}
       </View>{onOpen && <View style={styles.arrow}><Icon name="chevron" color="#FFFFFF" size={20} /></View>}</View>
     </Pressable>
-    {credits.length > 0 && <View style={styles.credits}>{credits.flatMap(c => [{ url: c.url, label: c.label },
-      ...(c.license && c.licenseUrl ? [{ url: c.licenseUrl, label: c.license }] : [])])
-      .filter((link, index, all) => all.findIndex(other => other.url === link.url) === index)
-      .map(link => <Pressable key={link.url} accessibilityRole="link" onPress={() => { void Linking.openURL(link.url).catch(() => undefined); }} style={styles.credit}>
-        <Label tone="secondary" style={styles.creditText}>{link.label} ↗</Label>
-      </Pressable>)}</View>}
+    {credits.length > 0 && <MetadataCredits key={key} entries={credits} />}
   </View>;
 });
 
@@ -76,5 +72,4 @@ const styles = StyleSheet.create({
   name: { color: '#FFFFFF', fontSize: 24, lineHeight: 29, fontWeight: '700' },
   description: { color: '#F2F0F4', fontSize: 14, lineHeight: 19, marginTop: 2 },
   arrow: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#FFFFFF26', alignItems: 'center', justifyContent: 'center' },
-  credits: { flexDirection: 'row', columnGap: 12, flexWrap: 'wrap' }, credit: { minHeight: 48, justifyContent: 'center' }, creditText: { fontSize: 12 },
 });

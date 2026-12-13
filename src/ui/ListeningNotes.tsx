@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
-import { lookupBookNotes, lookupTrackNotes, musicMetadataGeneration } from '../metadata/native';
+import { StyleSheet, View } from 'react-native';
+import { lookupBookNotes, lookupTrackNotes, sharedTrackNotes, musicMetadataGeneration } from '../metadata/native';
 import type { ListeningNotes } from '../metadata/listening-notes';
-import { session } from '../session/native';
+import { artworkScope } from '../artwork/cache';
+import { additionalFields, extraCredits } from '../metadata/shared-profiles';
+import { MetadataCredits } from './MetadataCredits';
 import { Label } from './components';
 
 type Props =
@@ -16,32 +18,34 @@ export function ListeningDetails(props: Props) {
   const duration = kind === 'track' ? props.duration : undefined;
   const trackId = props.kind === 'track' ? props.trackId : undefined;
   const wantDescription = kind === 'book' && !props.hasDescription;
-  const identity = JSON.stringify([kind, trackId, title, artist, album, duration, wantDescription]);
+  const scope = artworkScope();
+  const identity = JSON.stringify([scope, kind, trackId, title, artist, album, duration, wantDescription]);
   const [result, setResult] = useState<{ identity: string; data?: ListeningNotes }>();
   useEffect(() => {
     let active = true;
     const generation = musicMetadataGeneration();
     const pending = kind === 'book' ? lookupBookNotes(title, artist, wantDescription) : (async () => {
-      const value = await session.requestCatalog('/tracks/' + trackId + '/profile').catch(() => undefined) as ListeningNotes | undefined;
-      if (value?.source === 'Apple Music' && /^https:\/\/music\.apple\.com\//.test(value.url) && Array.isArray(value.facts) && value.facts.every(f => typeof f === 'string')) return value;
+      const value = trackId && await sharedTrackNotes(trackId);
+      if (value || !active || scope !== artworkScope() || musicMetadataGeneration() !== generation) return value || undefined;
       return lookupTrackNotes(title, artist, album, duration);
     })();
     void pending.catch(() => undefined).then(data => {
-      if (active && musicMetadataGeneration() === generation) setResult({ identity, data });
+      if (active && scope === artworkScope() && musicMetadataGeneration() === generation) setResult({ identity, data });
     });
     return () => { active = false; };
-  }, [kind, title, artist, album, duration, wantDescription, identity]);
+  }, [scope, kind, trackId, title, artist, album, duration, wantDescription, identity]);
   if (result?.identity !== identity) return null;
   const notes = result.data;
   if (!notes) return wantDescription ? <Label tone="secondary">No description is available for this book.</Label> : null;
   return <View style={styles.notes}>
     {notes.facts.length ? <Label style={styles.facts}>{notes.facts.join(' · ')}</Label> : null}
+    {additionalFields(notes, notes.facts).map(field => <View key={field.key}>
+      <Label tone="secondary">{field.label}</Label><Label>{field.value}</Label>
+    </View>)}
     {notes.description ? <Label tone="secondary">{notes.description}</Label> : null}
-    <View style={styles.sources}>{[notes, ...(notes.descriptionSource ? [notes.descriptionSource] : [])].map(credit =>
-      <Pressable key={credit.url} accessibilityRole="link" accessibilityLabel={'Open ' + credit.source + ' details for ' + title}
-        onPress={() => { void Linking.openURL(credit.url).catch(() => undefined); }} style={styles.credit}>
-        <Label tone="accent">{credit.source} ↗</Label>
-      </Pressable>)}</View>
+    <MetadataCredits key={identity} entries={[{ role: kind === 'book' ? 'Book details' : 'Recording details', credit: { label: notes.source, url: notes.url } },
+      ...(notes.descriptionSource ? [{ role: 'Description', credit: { label: notes.descriptionSource.source, url: notes.descriptionSource.url } }] : []),
+      ...extraCredits(notes, [notes.url, notes.descriptionSource?.url])]} />
   </View>;
 }
-const styles = StyleSheet.create({ notes: { gap: 6, paddingVertical: 8 }, facts: { fontSize: 14, fontWeight: '600' }, sources: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16 }, credit: { minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start' } });
+const styles = StyleSheet.create({ notes: { gap: 6, paddingVertical: 8 }, facts: { fontSize: 14, fontWeight: '600' } });

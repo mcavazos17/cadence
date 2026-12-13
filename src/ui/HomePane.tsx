@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GlassSheet, SheetScrollView } from './GlassSheet';
-import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ScrollView } from './DockScroll';
 import type { PlaybackSnapshot, QueueItem } from '../contracts/playback';
 import type { Album } from '../session/catalog';
 import type { RecentListen } from '../listening/recent';
@@ -59,12 +60,13 @@ export function MusicStartupSkeleton() {
   </View>;
 }
 
-export function HomePane({ tracks, albums = [], recentListens = [], onOpenBook, onPlayRecent, onShowRecent, onSaveTrack, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery }: {
+export function HomePane({ tracks, albums = [], recentListens = [], onOpenBook, onPlayRecent, onShowRecent, onSaveTrack, recentLoading, albumsLoading, loading, onLibrary, onPlayTrack, onOpenAlbum, onDownloads, onSaved, onDiscovery, onLikedSongs, onRediscovery, onTimedMix }: {
   onSaveTrack?: (id: string) => void; onShowRecent?: () => void; recentLoading?: boolean; albumsLoading?: boolean;
   onOpenBook?: (source: CoverOrigin) => void; recentListens?: readonly RecentListen[]; onPlayRecent?: (item: RecentListen) => void;
   tracks: readonly QueueItem[]; albums?: readonly Album[]; loading: boolean; snapshot: PlaybackSnapshot;
   onLibrary: (kind: LibraryKind) => void; onPlayTrack: (id: string) => void;
   onOpenAlbum?: (album: Album) => void;
+  onTimedMix?: () => void;
   onOpenPlayer?: () => void; onToggle: () => void; onDownloads?: () => void; onSaved?: () => void; onDiscovery?: () => void; onLikedSongs?: () => void; onRediscovery?: () => void;
 }) {
   const { colors, appearance, solidSurfaces } = useCadenceTheme();
@@ -102,6 +104,7 @@ export function HomePane({ tracks, albums = [], recentListens = [], onOpenBook, 
           <Image source={tile.cover} style={styles.mixCover} /><Label numberOfLines={2} style={styles.shelfTitle}>{tile.title}</Label>
         </MotionPressable>)}
       </ScrollView></View>}
+    {onTimedMix && <View style={[glass.panel, styles.libraryLink]}><CollectionLink icon="shuffle" title="I have 23 minutes" detail="Pick a listening time for a mix of whole songs" onPress={onTimedMix} /></View>}
     <View style={[glass.panel, styles.libraryLink]}><CollectionLink icon="library" title="Your library" detail="Albums, artists and songs" onPress={() => onLibrary('music')} /></View>
     <View style={styles.section}>
       <SectionHeading title="From your library" action="Browse" onAction={() => onLibrary('music')} />

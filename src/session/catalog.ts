@@ -7,7 +7,7 @@ export type CatalogScope =
   | { kind: 'albumTracks' | 'artistTracks'; id: string };
 export interface Album { kind: 'album'; id: string; title: string; artist?: string; artistId?: string; trackCount: number; available: boolean }
 export interface Artist { kind: 'artist'; id: string; name: string; trackCount: number; albumCount: number; available: boolean }
-export type CatalogTrack = Track & { kind: 'track'; hasArtwork?: boolean };
+export type CatalogTrack = Track & { kind: 'track'; addedUtc?: string; hasArtwork?: boolean; artistId?: string; albumArtist?: string; albumArtistId?: string };
 export type CatalogEntry = CatalogTrack | Album | Artist;
 export interface CatalogPage { items: CatalogEntry[]; total: number; nextCursor?: string }
 export type CatalogRequest = (path: string) => Promise<unknown>;
@@ -91,6 +91,11 @@ export function parseCatalogPage(raw: unknown, scope: CatalogScope): CatalogPage
       ? item.assets.some(asset => asset?.hasArtwork === true) : undefined;
     return { kind: 'track', id, title: text(item.title), artist: optionalText(item.artist), album: optionalText(item.album),
       ...(scope.kind === 'albumTracks' ? { albumId: identifier(scope.id) } : item.albumId == null ? {} : { albumId: identifier(item.albumId) }),
+      ...(item.artistId == null ? {} : {artistId:identifier(item.artistId)}),
+      ...(item.albumArtistId == null ? {} : {albumArtistId:identifier(item.albumArtistId)}),
+      ...(item.albumArtist == null ? {} : {albumArtist:text(item.albumArtist)}),
+      ...(typeof item.addedUtc === 'string' && item.addedUtc.length < 40 && Number.isFinite(Date.parse(item.addedUtc))
+        ? {addedUtc: new Date(item.addedUtc).toISOString()} : {}),
       durationMs, available: item.available, ...(hasArtwork === undefined ? {} : { hasArtwork }) };
   });
   return { items, total, nextCursor };
@@ -108,23 +113,42 @@ export interface CatalogSnapshot extends CatalogPage {
 export class CatalogPager {
   private epoch = 0;
   private listeners = new Set<() => void>();
+  private recent = new Map<string, { page: CatalogPage; fetched: number }>();
   private state: CatalogSnapshot = { scope: { kind: 'tracks', query: '' }, revision: 0, items: [], total: 0, loading: false, loadingMore: false };
-  constructor(private readonly request: CatalogRequest) {}
+  constructor(private readonly request: CatalogRequest, private readonly now = Date.now) {}
   getSnapshot = (): CatalogSnapshot => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish(next: CatalogSnapshot) { this.state = next; for (const listener of this.listeners) listener(); }
   clear() {
     ++this.epoch;
+    this.recent.clear();
     this.publish({ scope: { kind: 'tracks', query: '' }, revision: this.epoch, items: [], total: 0, loading: false, loadingMore: false });
   }
-  select(input: CatalogScope): Promise<void> {
+  invalidate(keepCurrent = false) {
+    const key = catalogPath(this.state.scope), current = keepCurrent && this.recent.get(key);
+    this.recent.clear();
+    if (current) this.recent.set(key, current);
+    ++this.epoch;
+    this.publish({ ...this.state, revision: this.epoch, loading: false, loadingMore: false });
+  }
+  select(input: CatalogScope, refresh = false): Promise<void> {
     const scope = normalizeScope(input), epoch = ++this.epoch;
-    this.publish({ scope, revision: epoch, items: [], total: 0, loading: true, loadingMore: false });
-    return this.fetch(scope, '', epoch);
+    const key = catalogPath(scope), cached = this.recent.get(key);
+    if (cached) {
+      this.recent.delete(key);
+      this.recent.set(key, cached);
+    }
+    // Song lists can recheck the local, change-fed mirror on every visit.
+    const fresh = scope.kind !== 'tracks' && !!cached && !refresh && this.now() - cached.fetched < 30_000;
+    // Large pages can outgrow the bounded navigation cache. Keep the current
+    // rows visible during a same-scope refresh, including through a network error.
+    const visiblePage = cached?.page ?? (refresh && key === catalogPath(this.state.scope) ? this.state : undefined);
+    this.publish({ ...(visiblePage ?? {items: [], total: 0}), scope, revision: epoch, error: undefined, loading: !fresh, loadingMore: false });
+    return fresh ? Promise.resolve() : this.fetch(scope, '', epoch, visiblePage?.items.length);
   }
   refresh(): Promise<void> {
     if (this.state.loading || this.state.loadingMore) return Promise.resolve();
-    return this.select(this.state.scope);
+    return this.select(this.state.scope, true);
   }
   loadMore(): Promise<void> {
     const { scope, nextCursor, loading, loadingMore } = this.state;
@@ -132,15 +156,34 @@ export class CatalogPager {
     this.publish({ ...this.state, loadingMore: true, error: undefined });
     return this.fetch(scope, nextCursor, this.epoch);
   }
-  private async fetch(scope: CatalogScope, cursor: string, epoch: number) {
+  private async fetch(scope: CatalogScope, cursor: string, epoch: number, restoreRows = 0) {
     try {
-      const page = parseCatalogPage(await this.request(catalogPath(scope, cursor)), scope);
-      if (epoch !== this.epoch) return;
-      if (cursor && page.nextCursor === cursor) throw new CatalogError();
-      const items = cursor ? [...new Map([...this.state.items, ...page.items].map(item => [item.id, item])).values()] : page.items;
-      this.publish({ scope, revision: epoch, ...page, items, loading: false, loadingMore: false });
+      const items = new Map((cursor ? this.state.items : []).map(item => [item.id, item]));
+      const seenCursors = new Set<string>();
+      let page: CatalogPage;
+      do {
+        seenCursors.add(cursor);
+        page = parseCatalogPage(await this.request(catalogPath(scope, cursor)), scope);
+        if (epoch !== this.epoch) return;
+        if (page.nextCursor && seenCursors.has(page.nextCursor)) throw new CatalogError();
+        page.items.forEach(item => items.set(item.id, item));
+        cursor = page.nextCursor ?? '';
+      } while (cursor && items.size < restoreRows && seenCursors.size < 12);
+      const result = { ...page, items: [...items.values()] }, key = catalogPath(scope);
+      this.recent.delete(key);
+      if (result.items.length <= 1200) {
+        this.recent.set(key, {page: result, fetched: this.now()});
+        if (this.recent.size > 12) this.recent.delete(this.recent.keys().next().value!);
+      }
+      this.publish({ scope, revision: epoch, ...result, loading: false, loadingMore: false });
     } catch (error) {
       if (epoch !== this.epoch) return;
+      if (error && typeof error === 'object' && 'code' in error &&
+        ['approval_required', 'access_denied', 'identity_changed', 'superseded'].includes(String(error.code))) {
+        this.recent.clear();
+        this.publish({scope, revision: epoch, items: [], total: 0, loading: false, loadingMore: false});
+        throw error;
+      }
       this.publish({ ...this.state, loading: false, loadingMore: false,
         error: error instanceof CatalogError ? error.message : 'Your library could not be loaded. Try again.' });
       throw error;

@@ -27,7 +27,7 @@ const snapshot = (): PlaybackSnapshot => ({ queue: [{ id: part, title: 'Chapter 
 
 test('startup recovery commits native progress before queue reconstruction without requiring a server', async () => {
   const { journal, checkpoint, entity, disk } = await fixture();
-  const recovered = await recoverNativeListening(journal, async () => ({ spoken: checkpoint }), () => true);
+  const recovered = await recoverNativeListening(async () => journal, async () => ({ spoken: checkpoint }), () => true);
   assert.ok(recovered);
   assert.equal(recovered?.checkpoint.positionMs, 46000);
   assert.equal(journal.getSnapshot(entity)!.local.positionMs, 46000);
@@ -44,13 +44,17 @@ test('startup recovery commits native progress before queue reconstruction witho
 });
 test('a late recovery read cannot attach to a replaced command or another queue', async () => {
   const { journal, checkpoint, entity } = await fixture(); let current = true;
-  const recovered = await recoverNativeListening(journal, async () => { current = false; return { spoken: checkpoint }; }, () => current);
+  const recovered = await recoverNativeListening(async () => journal, async () => { current = false; return { spoken: checkpoint }; }, () => current);
   assert.equal(recovered, undefined);
   assert.equal(journal.getSnapshot(entity)!.local.positionMs, 1000);
   const changed = snapshot(); changed.queue = [{ ...changed.queue[0]!, id: finalPart }];
   assert.equal(recoveredSelection(checkpoint, changed), undefined);
   const music = snapshot(); music.queue = [{ ...music.queue[0]!, mediaKind: 'music' }];
   assert.equal(recoveredSelection(checkpoint, music), undefined);
+});
+test('music queue recovery does not open spoken progress storage', async () => {
+  const result = await recoverNativeListening(async () => { throw new Error('spoken storage unavailable'); }, async () => ({}), () => true);
+  assert.equal(result, undefined);
 });
 test('native context is an ID-only bounded allowlist and cannot infer completion', async () => {
   const { checkpoint } = await fixture();

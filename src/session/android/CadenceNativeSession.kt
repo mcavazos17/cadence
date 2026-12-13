@@ -193,6 +193,12 @@ class CadenceNativeSession private constructor(context: Context) {
     core.install(CadenceSessionJson.grant(value, value.getString("origin")))
     null
   }
+  fun reapprove(expectedScope: String, envelope: String): String = result {
+    if (expectedScope.length > 8192 || envelope.length > 32_768) throw CadenceSessionFailure("invalid_response")
+    val expected = scope(JSONObject(expectedScope))
+    core.reapprove(expected, CadenceSessionJson.access(JSONObject(envelope), expected.origin))
+    null
+  }
   fun access(rejected: String?): String = result { CadenceSessionJson.encode(core.access(rejected)) }
   fun clear(): String = result { core.clear()?.let { CadenceSessionJson.encode(it) } }
 

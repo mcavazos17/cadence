@@ -48,7 +48,7 @@ export function parseCandidateItems(value: unknown): MusicCandidate[] {
 }
 export function parseCandidatePage(value: unknown): CandidatePage {
   const raw = record(value);
-  requireValue(raw.nextOffset == null || count(raw.nextOffset) && raw.nextOffset <= 180 && raw.nextOffset % 20 === 0);
+  requireValue(raw.nextOffset == null || count(raw.nextOffset) && raw.nextOffset <= 2147483627 && raw.nextOffset % 20 === 0);
   return { items: parseCandidateItems(raw.items), expiresUtc: timestamp(raw.expiresUtc), ...(raw.nextOffset == null ? {} : { nextOffset: raw.nextOffset as number }) };
 }
 export function parseMusicRequest(value: unknown): MusicRequest {

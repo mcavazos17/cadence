@@ -118,31 +118,47 @@ export function parsePodcastDetail(raw: unknown, expectedId: string, feedId?: st
 export interface SpokenSnapshot extends SpokenPage { scope: SpokenScope; revision: number; loading: boolean; loadingMore: boolean; error?: string }
 export class SpokenPager {
   private revision = 0;
+  private loadedPages = 0;
   private listeners = new Set<() => void>();
   private state: SpokenSnapshot;
   constructor(private request: (path: string) => Promise<unknown>, scope: SpokenScope) { this.state = { scope, revision: 0, items: [], loading: false, loadingMore: false }; }
   getSnapshot = () => this.state;
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   private publish(next: SpokenSnapshot) { this.state = next; for (const fn of this.listeners) fn(); }
-  clear() { ++this.revision; this.publish({ scope: this.state.scope, revision: this.revision, items: [], loading: false, loadingMore: false }); }
+  clear() { ++this.revision; this.loadedPages = 0; this.publish({ scope: this.state.scope, revision: this.revision, items: [], loading: false, loadingMore: false }); }
   select(scope: SpokenScope) {
     const revision = ++this.revision;
+    this.loadedPages = 0;
     this.publish({ scope, revision, items: [], loading: true, loadingMore: false });
     return this.fetch(scope, '', revision);
   }
-  refresh() { return this.state.loading || this.state.loadingMore ? Promise.resolve() : this.select(this.state.scope); }
+  refresh() {
+    if (this.state.loading || this.state.loadingMore) return Promise.resolve();
+    const revision = ++this.revision;
+    this.publish({ ...this.state, revision, loading: true, error: undefined });
+    return this.fetch(this.state.scope, '', revision, this.loadedPages);
+  }
   more() {
     if (!this.state.next || this.state.loading || this.state.loadingMore) return Promise.resolve();
     this.publish({ ...this.state, loadingMore: true, error: undefined });
     return this.fetch(this.state.scope, this.state.next, this.revision);
   }
-  private async fetch(scope: SpokenScope, next: string, revision: number) {
+  private async fetch(scope: SpokenScope, next: string, revision: number, restorePages = 1) {
     try {
-      const page = parseSpoken(await this.request(spokenPath(scope, next)), scope);
-      if (revision !== this.revision) return;
-      if (next && page.next && (page.next === next || (scope.kind === 'episodes' && Number(page.next) <= Number(next)))) throw new SpokenError();
-      const items = next ? [...new Map([...this.state.items, ...page.items].map(item => [item.id, item])).values()] : page.items;
-      this.publish({ ...page, scope, revision, items, loading: false, loadingMore: false });
+      const previousPages = next ? this.loadedPages : 0;
+      const items = new Map((next ? this.state.items : []).map(item => [item.id, item]));
+      const seen = new Set<string>();
+      let page: SpokenPage;
+      do {
+        seen.add(next);
+        page = parseSpoken(await this.request(spokenPath(scope, next)), scope);
+        if (revision !== this.revision) return;
+        if (page.next && (seen.has(page.next) || (scope.kind === 'episodes' && Number(page.next) <= Number(next)))) throw new SpokenError();
+        page.items.forEach(item => items.set(item.id, item));
+        next = page.next ?? '';
+      } while (next && seen.size < restorePages);
+      this.loadedPages = previousPages + seen.size;
+      this.publish({ ...page, scope, revision, items: [...items.values()], loading: false, loadingMore: false });
     } catch {
       if (revision === this.revision) this.publish({ ...this.state, loading: false, loadingMore: false, error: new SpokenError().message });
     }

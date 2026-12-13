@@ -1,3 +1,5 @@
+import { catalogMatches } from '../discovery/music-sources';
+import { readProfile, readRecording } from './shared-profiles';
 import { fetch } from 'expo/fetch';
 import { Directory, File, Paths } from 'expo-file-system';
 import { artworkScope } from '../artwork/cache';
@@ -14,7 +16,8 @@ let get = createMetadataTransport(fetch as PublicFetch);
 export const lookupBookNotes = (title: string, author: string, wantDescription: boolean) => bookNotes(get, title, author, wantDescription);
 export const lookupTrackNotes = (title: string, artist: string, album: string, duration?: number) => trackNotes(get, title, artist, album, duration);
 export const songReleases = (title: string, offset = 0) => findSongReleases(get, title, offset);
-export const searchArtists = (name: string, offset: number) => searchArtistPage(get, name, offset);
+export const searchMusicCatalog = (kind: 'track' | 'album', term: string, offset: number, signal?:AbortSignal) => catalogMatches(url => get(url,signal), kind, term, offset);
+export const searchArtists = (name: string, offset: number, signal?:AbortSignal) => searchArtistPage(url => get(url,signal), name, offset);
 export const artistReleases = (artist: ArtistCandidate, offset: number) => artistReleasePage(get, artist, offset);
 export const artistSongs = (artist: ArtistCandidate, offset: number) => artistRecordings(get, artist.id, offset);
 export async function discoveryCover(id: string) {
@@ -31,6 +34,7 @@ const pendingImages = new Map<string, Promise<string | undefined>>();
 export function clearMusicMetadata() {
   ++generation;
   pendingImages.clear();
+  shared.clear();
   cache = { version: 1, matches: {}, profiles: {} };
   get = createMetadataTransport(fetch as PublicFetch);
   const directory = root(); if (directory.exists) directory.delete();
@@ -65,16 +69,39 @@ export async function artistMatch(artistId: string, name: string, albums: readon
   return matchWikidataArtist(get,name,albums);
 }
 
-export async function sharedArtistProfile(artistId: string, name: string, verifiedId?: string): Promise<MusicProfile | undefined> {
+// Keep protected catalog results in memory only. The durable copy belongs to Cadence Server.
+const shared = new Map<string, { expires: number; value: Promise<unknown> }>();
+async function sharedDetails(path: string, refresh = false) {
+  const scope = artworkScope();
+  if (!scope) return;
+  const epoch = generation, cacheKey = JSON.stringify([scope, path]);
+  let hit = shared.get(cacheKey);
+  if (!hit || refresh || hit.expires <= Date.now()) {
+    const value = session.requestCatalog(path).catch(() => undefined);
+    hit = { expires: Date.now() + 5 * 60_000, value };
+    shared.set(cacheKey, hit);
+    while (shared.size > 128) shared.delete(shared.keys().next().value!);
+  }
+  const raw = await hit.value;
+  if (!raw && shared.get(cacheKey) === hit) shared.delete(cacheKey);
+  if (epoch === generation && scope === artworkScope()) return raw;
+}
+
+export async function sharedArtistProfile(artistId: string, name: string, verifiedId?: string, refresh = false): Promise<MusicProfile | undefined> {
+  const profile = readProfile(await sharedDetails('/artists/' + artistId + '/profile', refresh), 'artist');
   const binding = key(artistId, name);
   const selected = verifiedId || (binding && storage().matches[binding]);
-  const value = await session.requestCatalog('/artists/' + artistId + '/profile').catch(() => undefined) as MusicProfile | undefined;
-  if (!value || !metadataId(value.id) || (selected && selected !== value.id) || typeof value.title !== 'string' ||
-    !value.source || !/^https:\/\/(musicbrainz\.org|www\.wikidata\.org)\//.test(value.source.url)) return;
-  if (value.descriptionCredit && !/^https:\/\/(en\.wikipedia\.org|www\.wikidata\.org)\//.test(value.descriptionCredit.url)) return;
-  if (value.image && !/^https:\/\/commons\.wikimedia\.org\//.test(value.image.credit?.url || '')) return;
-  return value.description || value.image ? value : undefined;
+  return profile && (!selected || selected === profile.id) ? profile : undefined;
 }
+
+export async function sharedAlbumProfile(albumId: string) {
+  return readProfile(await sharedDetails('/albums/' + albumId + '/profile'), 'album');
+}
+
+export async function sharedTrackNotes(trackId: string) {
+  return readRecording(await sharedDetails('/tracks/' + trackId + '/profile'));
+}
+
 export function rememberArtist(artistId: string, name: string, id: string, expectedScope: string | undefined, expectedGeneration = generation) {
   if (!expectedScope || expectedScope !== artworkScope() || expectedGeneration !== generation || !metadataId(id)) return;
   const binding = key(artistId, name); if (binding) { storage().matches[binding] = id; save(); }
@@ -109,6 +136,13 @@ export async function releaseProfile(title: string, artistId: string, artistName
   if (lookupError) throw lookupError;
 }
 /** Cache-only fallback. Never resolves a public identity or makes a network request. */
+export function verifiedReleaseFacts(scope: string, artist: string, title: string): string | undefined {
+  const data = storage(), now = Date.now();
+  const id = verifiedReleaseId(data.releases, scope, artworkScope(), artist, title, now);
+  const profile = id && data.profiles['release-group:' + id];
+  return profile && profile.expires > now && profile.value.id === id ? profile.value.facts : undefined;
+}
+
 export function verifiedReleaseCover(scope: string, artist: string, title: string): string | undefined {
   const id = verifiedReleaseId(storage().releases, scope, artworkScope(), artist, title, Date.now());
   if (!id) return;
@@ -128,13 +162,23 @@ export async function rememberReleaseCover(profile: MusicProfile, scope: string,
 async function profile(kind: 'artist' | 'release-group', id: string) {
   const started = generation;
   const key = `${kind}:${id}`, cached = storage().profiles[key];
-  if (cached && cached.expires > Date.now() && cached.value.id === id) return cached.value;
-  const value = id.startsWith('wd-') ? await loadWikidataProfile(get,kind,id) : await loadProfile(get, kind, id);
+  const current = cached && cached.expires > Date.now() && cached.value.id === id ? cached.value : undefined;
+  if (current && (kind !== 'artist' || current.artistDetails)) return current;
+  let value: MusicProfile;
+  try { value = id.startsWith('wd-') ? await loadWikidataProfile(get,kind,id) : await loadProfile(get, kind, id); }
+  catch (error) { if (current) return current; throw error; }
   if (started !== generation) return value;
   storage().profiles[key] = { value, expires: Date.now() + 7 * 86400000 }; save(); return value;
 }
 // Public image bytes never contain listener credentials. Protected/embedded
 // artwork continues to use the separate account-scoped artwork cache.
+export function cachedPublicThumbnail(id: string, expectedUrl?: string): string | undefined {
+  if (!metadataId(id)) return;
+  const stored=storage().images?.[id];
+  if (!stored || stored.expires <= Date.now() || (expectedUrl && stored.url !== expectedUrl) || !imageFilename(stored.filename,id)) return;
+  const file=new File(root(),stored.filename);
+  return file.exists ? file.uri : undefined;
+}
 export async function profileImage(id: string, image: MetadataImage): Promise<string | undefined> {
   if (!metadataId(id)) return;
   const key = JSON.stringify([generation, id, image.url]);
@@ -148,10 +192,8 @@ export async function profileImage(id: string, image: MetadataImage): Promise<st
 async function loadProfileImage(id: string, image: MetadataImage): Promise<string | undefined> {
   const started = generation;
   const directory = root(); directory.create({ intermediates: true, idempotent: true });
-  const stored = storage().images?.[id];
-  if (stored && stored.url === image.url && stored.expires > Date.now() && imageFilename(stored.filename, id)) {
-    const existing = new File(directory, stored.filename); if (existing.exists) return existing.uri;
-  }
+  const existing=cachedPublicThumbnail(id,image.url);
+  if (existing) return existing;
   const bytes = await publicBytes(fetch as PublicFetch, image.url, true);
   if (started !== generation) return;
   // Reject markup and oversized canvases before the native image decoder sees it.

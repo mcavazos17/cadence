@@ -36,7 +36,7 @@ function followJournal(journal: ListeningJournal, context: NativeProgressContext
 
 export async function checkpointCarSpoken(current = always) {
   if (phoneProgress()) return;
-  const recovered = await recoverNativeListening(await getListeningJournal(),readQueueJournal,current);
+  const recovered = await recoverNativeListening(getListeningJournal, readQueueJournal, current);
   if (!recovered || !current()) return;
   if (matchesNativeQueue(recovered.checkpoint, playback.getSnapshot())) {
     followJournal(recovered.journal, recovered.checkpoint);

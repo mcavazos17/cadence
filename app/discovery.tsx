@@ -1,6 +1,8 @@
+import { INTELLIGENCE_CAPABILITY } from '../src/session/intelligence';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { playback } from '../src/playback';
+import type { MusicQueue } from '../src/playback/music-continuation';
 import { session } from '../src/session/native';
 import { DISCOVERY_CAPABILITY, HISTORY_PROFILE_CAPABILITY, MOOD_CAPABILITY, type PlayableDiscoveryTrack } from '../src/session/discovery-wire';
 import { DiscoveryLibrary } from '../src/ui/DiscoveryLibrary';
@@ -16,6 +18,7 @@ export default function DiscoveryRoute() {
 export function DiscoveryPane({ view, onBack, embedded, onImported }: { view: 'liked' | 'imports' | 'weekly' | 'rediscovery'; onBack: () => void; embedded?: boolean; onImported?: () => void }) {
   const scope = JSON.stringify(session.listeningIdentity);
   const supportsReviews = !!scope && session.capabilities.includes(RECORDING_REVIEW_CAPABILITY);
+  const supportsIntelligence = session.capabilities.includes(INTELLIGENCE_CAPABILITY);
   const reviewApi = useMemo(() => {
     if (!supportsReviews) return undefined;
     const api = session.recordingReviews;
@@ -26,22 +29,23 @@ export function DiscoveryPane({ view, onBack, embedded, onImported }: { view: 'l
       }
       return row;
     };
-    return { ...api, get: (id: string) => api.get(id).then(observe),
+    return { ...api, intelligence: supportsIntelligence ? session.intelligence : undefined,
+      get: (id: string) => api.get(id).then(observe),
       approve: (id: string, revision: number) => api.approve(id, revision).then(observe) };
-  }, [scope, supportsReviews, onImported]);
+  }, [scope, supportsReviews, supportsIntelligence, onImported]);
   const actions: ReleaseRequestActions = {
     scopeKey: scope || '', enabled: session.capabilities.includes('music-requests'),
     options: () => session.musicRequestOptions(), search: (provider, kind, term, offset) => session.searchMusicRequests(provider, kind, term, offset),
     create: (id, candidate) => session.createMusicRequest(id, candidate),
   };
-  async function play(tracks: PlayableDiscoveryTrack[], stillHere: () => boolean, shuffle?:boolean) {
+  async function play(selection: MusicQueue<PlayableDiscoveryTrack>, stillHere: () => boolean, shuffle?:boolean) {
     const active = () => stillHere() && !!scope && JSON.stringify(session.listeningIdentity) === scope;
-    if (!active() || !tracks.length) return;
-    const queue = await session.discoveryQueue(tracks);
+    if (!active() || !selection.items.length) return;
+    const queue = await session.discoveryQueue(selection.items);
     if (!active()) return;
     setQueueSpokenContext(null);
     if (!queue.length) throw new Error('No playable recordings remain.');
-    await playback.setQueue(queue, shuffle ? Math.floor(Math.random()*queue.length) : 0);
+    await playback.setQueue(queue, shuffle ? Math.floor(Math.random()*queue.length) : selection.index);
     if (active() && shuffle!==undefined) await playback.setShuffle(shuffle);
     if (active()) await playback.play();
   }

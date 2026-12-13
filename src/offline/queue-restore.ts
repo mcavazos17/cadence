@@ -25,11 +25,12 @@ function metadata(raw: unknown, expectedId: string, reference: QueueReference): 
     durationSeconds: duration == null ? undefined : (duration as number) / (reference.kind === 'episode' ? 1 : 1000) };
 }
 
-export async function resolveQueueReference(reference: QueueReference): Promise<MediaQueueItem> {
+export async function resolveQueueReference(reference: QueueReference, readTrack?: (id: string) => Promise<unknown>): Promise<MediaQueueItem> {
   if (reference.kind === 'offline') return downloads.resolve(reference.downloadId);
   const id = reference.kind === 'episode' ? reference.episodeId : reference.trackId;
   const scope = JSON.stringify(session.listeningIdentity);
-  const detail = await session.requestCatalog(reference.kind === 'episode' ? `/podcasts/episodes/${id}` : `/tracks/${id}`);
+  const detail = reference.kind === 'track' && readTrack ? await readTrack(id)
+    : await session.requestCatalog(reference.kind === 'episode' ? `/podcasts/episodes/${id}` : `/tracks/${id}`);
   if (!scope || scope !== JSON.stringify(session.listeningIdentity)) throw new SessionError('superseded');
   const item = metadata(detail, id, reference);
   if (reference.kind === 'episode') return session.queuePodcastEpisode({ ...item, id });
@@ -40,9 +41,50 @@ export async function resolveQueueReference(reference: QueueReference): Promise<
   return { ...resolved, id: reference.id };
 }
 
+/** Resolve requested recordings against current catalog membership before replacing playback. */
+export async function resolveRequestedMusic(exact: readonly { trackId: string; assetId: string }[], current: () => boolean): Promise<MediaQueueItem[]> {
+  const scope = JSON.stringify(session.listeningIdentity);
+  const check = () => {
+    if (!current() || !scope || scope !== JSON.stringify(session.listeningIdentity)) throw new SessionError('superseded');
+  };
+  check();
+  if (!exact.length || exact.length > 100) throw new SessionError('invalid_response');
+  const items: MediaQueueItem[] = [];
+  if (exact.length === 1 || !session.capabilities.includes('track-batch-resolution')) {
+    for (let offset = 0; offset < exact.length; offset += 4) {
+      const resolved = await Promise.all(exact.slice(offset, offset + 4).map(async ({ trackId, assetId }) => {
+        const item = await resolveQueueReference({ kind: 'track', mediaKind: 'music', id: trackId, trackId, assetId });
+        if (item.artworkTrackId?.toLowerCase() !== trackId.toLowerCase()) throw new SessionError('invalid_response');
+        return item;
+      }));
+      check();
+      items.push(...resolved);
+    }
+    return items;
+  }
+  const ids = [...new Set(exact.map(item => item.trackId.toLowerCase()))];
+  const details = new Map<string, Record<string, unknown>>();
+  for (let offset = 0; offset < ids.length; offset += 32) {
+    const batch = await session.resolveTrackDetails(ids.slice(offset, offset + 32));
+    check();
+    for (const [id, row] of batch) details.set(id, row);
+  }
+  const queue = exact.map(({trackId, assetId}) => {
+    const row = details.get(trackId.toLowerCase());
+    const item = metadata(row, trackId, { kind: 'track', id: trackId, trackId, assetId, mediaKind: 'music' });
+    if (!Array.isArray(row?.assets) || !row.assets.some(asset => asset?.id === assetId && asset.available === true)) {
+      throw new SessionError('invalid_response');
+    }
+    return { ...item, artworkTrackId: trackId, catalogSource: {trackId, assetId} };
+  });
+  const sources = await session.queue(queue);
+  check();
+  return sources;
+}
+
 /** Caller holds its startup command generation/operation until this settles. */
 export async function restoreQueueJournal(stillCurrent: () => boolean): Promise<boolean> {
-  const saved = await readQueueJournal();
+  const saved = await readQueueJournal(true);
   if (!saved || !stillCurrent() || playback.getSnapshot().queue.length) return false;
   const book = saved.spoken?.entity;
   const scope = book?.kind === 'books' ? { kind:'book' as const, id:book.id } : undefined;
@@ -59,8 +101,17 @@ export async function restoreQueueJournal(stillCurrent: () => boolean): Promise<
     const timings = bookTimings({ entry, allParts:page.items, completeBook:true, startSeconds:0, collectionTitle:page.title ?? entry.title, mediaKind:'audiobook' });
     return { page, timings };
   })().catch(() => undefined);
+  const trackIds = [...new Set(saved.items.flatMap(ref => ref.kind === 'track' ? [ref.trackId.toLowerCase()] : []))];
+  // Fetch batches on demand. A superseding play command stops subsequent reads.
+  const batches = new Map<number, ReturnType<typeof session.resolveTrackDetails>>();
+  const readTrack = session.capabilities.includes('track-batch-resolution') ? async (id: string) => {
+    const start = Math.floor(trackIds.indexOf(id.toLowerCase()) / 32) * 32;
+    let batch = batches.get(start);
+    if (!batch) { batch = session.resolveTrackDetails(trackIds.slice(start, start + 32)); batches.set(start, batch); }
+    return (await batch).get(id.toLowerCase());
+  } : undefined;
   const restored = await restoreSavedQueue(saved, playback, async reference => {
-    const [item, details] = await Promise.all([resolveQueueReference(reference), bookDetails]);
+    const [item, details] = await Promise.all([resolveQueueReference(reference, readTrack), bookDetails]);
     const timing = details?.timings.get(item.id);
     return timing && details ? { ...item, bookTiming:timing, albumTitle:details.page.title || item.albumTitle, artist:details.page.author || item.artist } : item;
   }, stillCurrent);

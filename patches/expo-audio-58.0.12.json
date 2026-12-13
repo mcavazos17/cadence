@@ -37,7 +37,7 @@
         },
         {
           "before": "    OnCreate {",
-          "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
+          "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionReapprove\") Coroutine { expected: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
         },
         {
           "before": "private val httpClient = OkHttpClient()",
@@ -53,8 +53,17 @@
         }
       ],
       "originalSha256": "6613ccc5b2ed971ec6ff4fa65ccafc04cce95f88d6e21d88a12cd3d124b9a523",
-      "patchedSha256": "ac4b346dae4238ecb3b553bdba3cda811a262e5792df23be5dee4fe3542f9ca7",
+      "patchedSha256": "7d434280a11bd7023e402358dfe139a6fe13b63d593681a973614751f85d7e72",
       "predecessors": [
+        {
+          "sha256": "ac4b346dae4238ecb3b553bdba3cda811a262e5792df23be5dee4fe3542f9ca7",
+          "replacements": [
+            {
+              "before": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {",
+              "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionReapprove\") Coroutine { expected: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
+            }
+          ]
+        },
         {
           "sha256": "b1593b634398fc31a8415c4a5c7061d62de680a8719d7dd528efd2f0990fe936",
           "replacements": [
@@ -77,6 +86,10 @@
             {
               "before": "            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)",
               "after": "            .setUsage(AudioAttributes.USAGE_MEDIA)\n            .setContentType(contentType)"
+            },
+            {
+              "before": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {",
+              "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionReapprove\") Coroutine { expected: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
             }
           ]
         },
@@ -106,6 +119,10 @@
             {
               "before": "            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)",
               "after": "            .setUsage(AudioAttributes.USAGE_MEDIA)\n            .setContentType(contentType)"
+            },
+            {
+              "before": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {",
+              "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionReapprove\") Coroutine { expected: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
             }
           ]
         },
@@ -139,6 +156,10 @@
             {
               "before": "            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)",
               "after": "            .setUsage(AudioAttributes.USAGE_MEDIA)\n            .setContentType(contentType)"
+            },
+            {
+              "before": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {",
+              "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionReapprove\") Coroutine { expected: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
             }
           ]
         },
@@ -176,6 +197,10 @@
             {
               "before": "            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)",
               "after": "            .setUsage(AudioAttributes.USAGE_MEDIA)\n            .setContentType(contentType)"
+            },
+            {
+              "before": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {",
+              "after": "    Function(\"cadenceSessionVersion\") { 1 }\n    AsyncFunction(\"cadenceSessionRead\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).read() }\n    }\n    AsyncFunction(\"cadenceSessionInstall\") Coroutine { origin: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionReapprove\") Coroutine { expected: String, envelope: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }\n    }\n    AsyncFunction(\"cadenceSessionImport\") Coroutine { saved: String ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }\n    }\n    AsyncFunction(\"cadenceSessionAccess\") Coroutine { rejected: String? ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).access(rejected) }\n    }\n    AsyncFunction(\"cadenceSessionClear\") Coroutine { ->\n      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).clear() }\n    }\n\n    OnCreate {"
             }
           ]
         }
@@ -375,7 +400,7 @@
     {
       "path": "android/src/main/java/expo/modules/audio/CadenceSessionCore.kt",
       "sourcePath": "../src/session/android/CadenceSessionCore.kt",
-      "patchedSha256": "ba0e37234ba868a8e1e5721253ad55184f5e882e82f27e5652c74b7665793573",
+      "patchedSha256": "92df0a9799b5fd4251f30cbda640e9a4a90c555709a801349929dd69b2f32c29",
       "predecessorSha256": [
         "121b6cd29b1e03808c89a8299ba058b63ec7baeebf3b45bd5e41cf22bb882eaa",
         "a0cd1ecd9dee32340c527ea240b25231977dbc1231043a1e04c3cc05be9cf1f3",
@@ -388,7 +413,7 @@
     {
       "path": "android/src/main/java/expo/modules/audio/CadenceNativeSession.kt",
       "sourcePath": "../src/session/android/CadenceNativeSession.kt",
-      "patchedSha256": "8e5eaac872c0d540a575589ec804bc4fedc274bd7f73036db9835a0c1c998daf",
+      "patchedSha256": "c3178887de3d714b3484813aa0037440e6d845f38c9a1d14c54c3c3f95bdc63d",
       "predecessorSha256": [
         "f50d1dc66a0d4d96df60a7017f33bfb151143dda37974b67b39c238156eca87f",
         "4869da6849a75483a0bf50e4928129bd82573c450425e71375c593bf34c324f5",
@@ -401,7 +426,7 @@
     {
       "path": "android/src/test/java/expo/modules/audio/CadenceSessionCoreTest.kt",
       "sourcePath": "../src/session/android/CadenceSessionCoreTest.kt",
-      "patchedSha256": "1e1182b32b12806101e89e168d9c92319ef4192553012b6cff3d50eee5bb544a",
+      "patchedSha256": "d421f9259882daf9ac7a5608d8cf04f63607a18fb0eb251734f2b8d4743498aa",
       "predecessorSha256": [
         "1b61a1eb9048cd493e3c8e59f6042e1186a08d3c9c7e4266292f6c833f866e96",
         "0d6df66cb683a2f7abf946d12f7eff057c34508bbeb4e9adfc860c1c549e87e6",

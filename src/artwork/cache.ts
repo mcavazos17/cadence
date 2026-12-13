@@ -6,7 +6,7 @@ import { readArtworkCredit } from './credit';
 type Kind = 'tracks' | 'albums' | 'artists' | 'books' | 'podcast-feeds' | 'podcast-episodes';
 type Size = 128 | 320 | 640;
 interface Entry { file: File; size: number; used: number }
-interface CacheScope { scope: string; directory: Directory }
+interface CacheScope { scope: string; directory: Directory; indexed: boolean; indexing?: Promise<void> }
 const maxBytes = 16 * 1024 * 1024;
 const maxFiles = 256;
 const maxAge = 24 * 60 * 60 * 1000;
@@ -85,6 +85,7 @@ function newDirectory(scope: string) {
 function writableDirectory(lease: CacheScope) {
   if (!lease.directory.exists) {
     lease.directory = newDirectory(lease.scope);
+    lease.indexed = true;
     entries.clear();
     absent.clear();
     bytes = 0;
@@ -105,26 +106,51 @@ function open(scope: string) {
   }
   if (!folder) {
     clearArtwork();
-    return active = { scope, directory: newDirectory(scope) };
+    return active = { scope, directory: newDirectory(scope), indexed: true };
   }
   const directory = new Directory(storage, folder);
   directory.create({ intermediates: true, idempotent: true });
   entries.clear();
   absent.clear();
   bytes = 0;
+  return active = { scope, directory, indexed: false };
+}
+
+async function indexDirectory(lease: CacheScope) {
+  const directory = lease.directory;
   const cutoff = Date.now() - maxAge;
+  let sliceStart = Date.now();
   for (const file of directory.list()) {
+    if (Date.now() - sliceStart >= 2) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (active !== lease || lease.directory !== directory || artworkScope() !== lease.scope) return;
+      sliceStart = Date.now();
+    }
     if (!(file instanceof File)) continue;
     if (file.name.endsWith('.cover.json') && new File(directory, file.name.slice(0, -5)).exists) continue;
-    if (!file.name.endsWith('.cover') || (file.modificationTime ?? 0) < cutoff || !file.size || file.size > 512 * 1024) {
+    if (entries.has(file.name)) continue;
+    const { size, modificationTime } = file.info();
+    if (!file.name.endsWith('.cover') || !modificationTime || modificationTime < cutoff || !size || size > 512 * 1024) {
       file.delete();
       continue;
     }
-    entries.set(file.name, { file, size: file.size, used: file.modificationTime ?? 0 });
-    bytes += file.size;
+    entries.set(file.name, { file, size, used: modificationTime });
+    bytes += size;
   }
   trim();
-  return active = { scope, directory };
+  lease.indexed = true;
+}
+
+function findEntry(filename: string) {
+  const known = entries.get(filename);
+  if (known || !active || active.indexed) return known;
+  const file = new File(active.directory, filename);
+  const { size, modificationTime } = file.info();
+  if (!size || size > 512 * 1024 || !modificationTime || Date.now() - modificationTime >= maxAge) return;
+  const entry = { file, size, used: modificationTime };
+  entries.set(filename, entry);
+  bytes += size;
+  return entry;
 }
 
 async function fetchCover(scope: string, kind: Kind, id: string, size: Size, filename: string) {
@@ -139,6 +165,13 @@ async function fetchCover(scope: string, kind: Kind, id: string, size: Size, fil
       absent.set(filename, Date.now());
       if (absent.size > 512) absent.delete(absent.keys().next().value!);
       return;
+    }
+    // Cache hits and missing artwork never need a directory scan. Share the
+    // first real write's scan and yield between groups of file metadata reads.
+    writableDirectory(lease);
+    if (!lease.indexed) {
+      lease.indexing ??= indexDirectory(lease).finally(() => { lease.indexing = undefined; });
+      await lease.indexing;
     }
     // If the OS evicts a partial during the write, reuse the already authenticated
     // bytes once. A scope change invalidates the lease and can never recreate its directory.
@@ -191,7 +224,7 @@ export async function fetchArtwork(scope: string, kind: Kind, id: string, size: 
   // Earlier cache writers could publish a URI before its asynchronous write finished.
   // A new filename also invalidates Android's cached decoding result on upgrade.
   const filename = `${kind}-${id.toLowerCase()}-${size}-v3.cover`;
-  const cached = entries.get(filename);
+  const cached = findEntry(filename);
   if (cached && cached.file.exists && Date.now() - (cached.file.modificationTime ?? 0) < maxAge) {
     cached.used = Date.now();
     return cached.file.uri;
@@ -219,7 +252,7 @@ export function cachedAlbumArtwork(scope: string, albumId: string, size: Size) {
 export function cachedArtwork(scope: string, kind: Kind, id: string, size: Size) {
   if (scope !== artworkScope() || active?.scope !== scope || !uuid.test(id)) return;
   for (const edge of new Set([size, 640, 320, 128])) {
-    const entry = entries.get(`${kind}-${id.toLowerCase()}-${edge}-v3.cover`);
+    const entry = findEntry(`${kind}-${id.toLowerCase()}-${edge}-v3.cover`);
     if (entry?.file.exists && Date.now() - (entry.file.modificationTime ?? 0) < maxAge) {
       entry.used = Date.now();
       return entry.file.uri;

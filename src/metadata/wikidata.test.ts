@@ -32,3 +32,13 @@ test('Wikidata profile uses only canonical sitelink with matching encyclopedia e
   const get=async(url:string)=>url.includes('wikipedia.org')?{type:'standard',wikibase_item:'Q999',extract:'Wrong profile',content_urls:{desktop:{page:'https://en.wikipedia.org/wiki/Atlas'}}}:f.get(url);
   const profile=await loadWikidataProfile(get,'artist','wd-Q200');assert.equal(profile.source.url,'https://www.wikidata.org/wiki/Q200');assert.equal(profile.description,undefined);
 });
+test('confirmed artist details preserve date precision and resolve geographic and genre labels together',async()=>{
+  const f=fixture();
+  f.records.Q200={...entity('Q200','Atlas',{P740:[claim({id:'Q700'})],P136:[claim({id:'Q800'})],
+    P571:[claim({time:'+2001-00-00T00:00:00Z',precision:9})]}),aliases:{en:[{value:'The Atlas Quartet'}]}};
+  f.records.Q700=entity('Q700','Port Alder',{}); f.records.Q800=entity('Q800','Ambient',{});
+  const profile=await loadWikidataProfile(f.get,'artist','wd-Q200');
+  assert.equal(f.calls.length,2);
+  assert.deepEqual(Object.fromEntries(profile.artistDetails!.map(({label,value})=>[label,value])),
+    {'Also known as':'The Atlas Quartet',Formed:'2001',Genres:'Ambient',Origin:'Port Alder'});
+});

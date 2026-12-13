@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cadence · Fold listening v1</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font-family:"Segoe UI",Arial,sans-serif;background:#111017;color:#f5f0ef}
+body{margin:0}
+.review{min-height:100svh;display:grid;grid-template-columns:minmax(232px,300px) minmax(0,1fr)}
+aside{padding:clamp(24px,4vw,64px) clamp(22px,3.1vw,48px);display:flex;flex-direction:column;align-items:flex-start;border-right:1px solid #38303a;background:#151119}
+.brand{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:650;letter-spacing:-.03em}
+.mark{width:25px;height:25px;border-radius:6px}
+h1{margin:68px 0 8px;font-size:clamp(30px,3vw,46px);font-weight:540;line-height:1.04;letter-spacing:-.035em}
+.version{margin:0 0 30px;color:#c1b5c4;font-size:14px}
+nav{width:100%;display:grid;gap:5px}
+button,a{font:inherit;-webkit-tap-highlight-color:transparent}
+button{cursor:pointer}
+.scene{color:#d5c9d7;text-align:left;border:0;border-radius:9px;min-height:46px;background:transparent;padding:10px 14px;font-size:15px}
+.scene:hover{background:#28212b}
+.scene[aria-current=true]{color:#f5dcff;background:#35253a;box-shadow:inset 3px 0 #daa9ef}
+.details{font-size:14px;line-height:1.55;color:#c1b5c4;margin:26px 0 0;max-width:29ch}
+main{padding:16px;display:flex;flex-direction:column;align-items:center;background:radial-gradient(ellipse at 54% 55%,#26222a,#121117 72%);min-width:0}
+.tools{display:flex;align-items:center;justify-content:center;gap:16px;min-height:50px}
+.sizes{display:flex;gap:3px;border:1px solid #48404b;border-radius:22px;padding:3px}
+.size{background:none;border:0;color:#c6bfc8;font-size:13px;padding:7px 13px;border-radius:16px;min-height:32px}
+.size[aria-pressed=true]{background:#ece2e9;color:#1a141f}
+a{font-size:13px;color:#e6c6f3;text-underline-offset:3px;padding:8px 0}
+.stage{min-height:380px;flex:1;width:100%;display:grid;place-items:center;height:calc(100svh - 82px)}
+.device{overflow:hidden;border-radius:26px;outline:1px solid #564956;box-shadow:0 15px 44px #0005;background:#121017}
+iframe{display:block;border:0;transform-origin:top left;background:#17131b}
+:focus-visible{outline:2px solid #eeb8fe;outline-offset:2px}
+@media(max-width:740px){
+ .review{display:flex;flex-direction:column}aside{padding:14px 14px 8px;border-right:0;border-bottom:1px solid #38303a;display:block}
+ .brand{font-size:15px}.mark{width:20px;height:20px}h1,.version,.details{display:none}
+ nav{display:flex;overflow-x:auto;gap:3px;margin-top:8px}.scene{white-space:nowrap;font-size:13px;min-height:36px;padding:6px 10px}
+ main{padding:0 6px 8px}.stage{min-height:320px;height:calc(100svh - 151px);flex:auto}.device{border-radius:18px}
+}
+</style>
+</head>
+<body>
+<div class="review">
+ <aside><div class="brand"><img class="mark" src="../../assets/launcher.png" alt="">Cadence</div>
+ <h1>Fold listening</h1><p class="version">Interactive mockups · v1</p>
+ <nav aria-label="Mockup screens">
+  <button class="scene" data-screen="player">Now Playing</button>
+  <button class="scene" data-screen="gatefold">Album gatefold</button>
+  <button class="scene" data-screen="minutes">I have 23 minutes</button>
+  <button class="scene" data-screen="catchup">Audiobook catch-up</button>
+ </nav><p class="details" id="hint"></p></aside>
+ <main><div class="tools"><div class="sizes" role="group" aria-label="Display size"><button class="size" data-size="cover">Cover</button><button class="size" data-size="inner">Inner</button></div>
+ <a id="open" href="player.html" target="_blank" rel="noopener">Open full size ↗</a></div>
+ <div class="stage" id="stage"><div class="device" id="device"><iframe id="screen" title="Cadence mockup"></iframe></div></div></main>
+</div>
+<script>
+const scenes = {
+ player: ['Now Playing','Drag across the sleeve and try changing the motion setting.','cover'],
+ gatefold: ['Album gatefold','Turn the jacket and pick a track from the printed tracklist.','inner'],
+ minutes: ['I have 23 minutes','Change the time available, then choose a song to close the queue.','cover'],
+ catchup: ['Audiobook catch-up','Replay the lead-in to the saved position, or resume directly.','cover']
+};
+const dimensions = {cover:[390,840],inner:[800,690]};
+const frame = document.getElementById('screen'), stage = document.getElementById('stage'), device = document.getElementById('device');
+let selected, display;
+function fit(){
+ const [w,h] = dimensions[display];
+ const scale = Math.min((stage.clientWidth-8)/w,(stage.clientHeight-10)/h,1);
+ device.style.width = (w*scale)+'px'; device.style.height = (h*scale)+'px';
+ frame.style.width = w+'px'; frame.style.height = h+'px'; frame.style.transform = 'scale('+scale+')';
+}
+function setSize(next){
+ display = next;
+ document.querySelectorAll('.size').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.size===display)));
+ fit();
+}
+function show(name){
+ selected = Object.hasOwn(scenes,name)?name:'player';
+ const [title,hint,size] = scenes[selected];
+ document.querySelectorAll('.scene').forEach(button=>button.setAttribute('aria-current',String(button.dataset.screen===selected)));
+ document.getElementById('hint').textContent = hint;
+ document.getElementById('open').href = selected+'.html';
+ frame.title = title; frame.src = selected+'.html';
+ setSize(size);
+}
+document.querySelectorAll('.scene').forEach(button=>button.onclick=()=>{location.hash=button.dataset.screen});
+document.querySelectorAll('.size').forEach(button=>button.onclick=()=>setSize(button.dataset.size));
+window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
+show(location.hash.slice(1)); new ResizeObserver(fit).observe(stage);
+</script>
+</body></html>

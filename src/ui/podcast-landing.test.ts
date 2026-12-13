@@ -34,7 +34,8 @@ function fixture(capabilities: string[] = []) {
   };
   const module = { exports: {} as { PodcastLanding: (props: any) => Node } };
   const code = ts.transpileModule(readFileSync(new URL('./PodcastLanding.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
+  runInNewContext(code, { module, exports: module.exports, require: (name: string) => {
+    if (name.endsWith('/DockScroll')) return { ...(imports['react-native'] as object), useDockClearance: () => 0 }; assert.ok(name in imports, name); return imports[name]; } });
   return { data, render: () => { cursor = 0; return module.exports.PodcastLanding({ data, directory, capabilities,
     onDirectoryChange: (open: boolean) => { if (open) directory = 'open'; else if (directory === 'open') directory = 'closed'; },
     onOpen: (entry: any) => opened.push(entry), onEpisode: () => undefined, onImport: () => undefined, onCheckServer: async () => undefined }); }, setCapabilities: (value: string[]) => { capabilities = value; }, refreshes: () => refreshes, opened, requests };

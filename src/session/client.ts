@@ -1,8 +1,10 @@
+import { readVideoPage, videoQuery, type VideoMode } from '../discovery/music-sources';
 import type { MediaQueueItem, QueueItem } from '../contracts/playback';
 import { bookTimings } from '../listening/book-timeline';
 import type { NativeSessionAuthority } from './authority';
 import { youtubeVideoId } from '../music-requests/youtube';
 import { recordingReviews, RECORDING_REVIEW_CAPABILITY, RECORDING_REVIEW_PATH } from './liked-review';
+import { intelligence, INTELLIGENCE_CAPABILITY, type IntelligenceApi } from './intelligence';
 import { discoveryRediscovery, HISTORY_PROFILE_CAPABILITY } from './discovery-wire';
 import { SpokenPartUnavailable, type SpokenSelection } from './spoken';
 import { readArtworkCredit, type ArtworkCredit } from '../artwork/credit';
@@ -14,7 +16,7 @@ import { albumReviewActions, ALBUM_REVIEW_CAPABILITY, validReviewTracks, type Al
 import { uuid, label, count, parsePage, parseId, parseSummary, parsePlaylist, validPlaylistEdit, parseHistory,
   parseBookmark, validBookmarkEdit, parseDownload, type Page, type Playlist, type PlaylistSummary,
   type PlaylistEdit, type MusicHistory, type Bookmark, type BookmarkEdit, type DownloadIdentity } from './collection-wire';
-import { progressPoint, validEntity, validWrite, type ListeningScope, type ProgressEntity, type ProgressPoint,
+import { listeningScopeKey, progressPoint, validEntity, validWrite, type ListeningScope, type ProgressEntity, type ProgressPoint,
   type ProgressResult, type ProgressWrite } from '../listening/types';
 
 export interface Capabilities { apiVersion: number; serverId: string; name: string; capabilities: string[]; mediaTypes: string[] }
@@ -74,6 +76,7 @@ const messages: Record<string, string> = {
   superseded: 'This connection is no longer active.',
   storage: 'The device could not save its secure connection. Please reconnect.',
   refresh_uncertain: 'Connection renewal was interrupted. Approve this device again to reconnect.',
+  invalid_enrollment: 'That approval code was rejected or expired. Get a new code from your server.',
   progress_rejected: 'This listening update could not be accepted. Your local position is still saved.',
   collection_rejected: 'This library change could not be accepted. Refresh the list and try again.',
   collection_conflict: 'This library item changed on another device. Review the latest version before trying again.',
@@ -127,16 +130,44 @@ export class SessionClient {
   private server?: Capabilities;
   private saved?: SavedSession;
   private token?: TokenEnvelope;
+  private reapproval?: ListeningScope;
+  private reapprovalAttempt?: number;
+  private readonly reapprovalListeners = new Set<() => void>();
   private generation = 0;
   private readonly pendingTrackDetails = new Map<string, Promise<unknown>>();
   private restoration?: { generation: number; promise: Promise<boolean> };
   private rotation?: Promise<TokenEnvelope>;
   private writes: Promise<void> = Promise.resolve();
   readonly recordingReviews = recordingReviews((path, init) => this.accountRequest(RECORDING_REVIEW_CAPABILITY, path, init));
+  private scopedIntelligence?: { generation: number; api: IntelligenceApi };
+  get intelligence(): IntelligenceApi {
+    const generation = this.generation;
+    if (this.scopedIntelligence?.generation !== generation) {
+      // A retained button must never send a previous account's query to the next server.
+      const api = intelligence((path, init) => {
+        this.check(generation);
+        return this.accountRequest(INTELLIGENCE_CAPABILITY, path, init);
+      });
+      this.scopedIntelligence = { generation, api };
+    }
+    return this.scopedIntelligence.api;
+  }
   constructor(private readonly transport: FetchTransport, private readonly vault: CredentialVault,
     private readonly authority?: NativeSessionAuthority,
     private readonly rememberBook?: (scope: ListeningScope, id: string, raw: unknown) => Promise<void>) {}
   get serverOrigin() { return this.origin; }
+  get reapprovalOrigin() { return this.reapproval?.origin; }
+  readonly subscribeReapproval = (listener: () => void) => {
+    this.reapprovalListeners.add(listener);
+    return () => { this.reapprovalListeners.delete(listener); };
+  };
+  private setReapproval(scope?: ListeningScope) {
+    if (listeningScopeKey(this.reapproval) === listeningScopeKey(scope)) return;
+    this.reapproval = scope;
+    for (const listener of this.reapprovalListeners) {
+      try { listener(); } catch { /* An observer cannot roll back the session. */ }
+    }
+  }
   get serverName() { return this.server?.name; }
   get capabilities(): readonly string[] { return this.server?.capabilities.slice() ?? []; }
   get listeningIdentity(): ListeningScope | undefined {
@@ -215,6 +246,9 @@ export class SessionClient {
     this.check(context.generation);
     if (!context.origin) throw new SessionError('approval_required');
     const controller = new AbortController();
+    const abort=()=>controller.abort();
+    init.signal?.addEventListener('abort',abort);
+    if (init.signal?.aborted) abort();
     // Adding a feed includes the server's first retrieval, with a 30 s publisher deadline.
     const youtubeImport = path === '/music-requests/shared/youtube';
     const deletingTrack = init.method === 'DELETE' && path.startsWith('/tracks/');
@@ -224,18 +258,18 @@ export class SessionClient {
     const review = path.startsWith(RECORDING_REVIEW_PATH + '/') || path.startsWith(RECORDING_REVIEW_PATH + '?');
     const albumReview = /^\/music-requests\/[a-f0-9-]+\/review$/i.test(path);
     const approval = review && init.method === 'POST' && path.endsWith('/approve');
-    const searching = review && /\/candidates(?:\?|$)/.test(path);
+    const searching = review && /\/candidates(?:\?|$)/.test(path) || path.startsWith('/music-requests/shared/youtube-search?');
     // A whole book can require three 45-second torrent inventory reads during inspection.
     // Removal checks again around staging and unlinking, and hashes the book's audio files.
     const timeoutMs = deletingMedia ? 12 * 60_000 : path.endsWith('/deletion-eligibility') ? 5 * 60_000
-      : youtubeImport || approval ? 13 * 60_000 : searching ? 45_000 : path === '/music-requests/shared/download' ? 600000
+      : youtubeImport || approval ? 13 * 60_000 : searching || path.startsWith('/intelligence/') ? 45_000 : path === '/music-requests/shared/download' ? 600000
       : path === '/podcasts/subscriptions' && init.method === 'POST' ? 45000 : 15000;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await this.transport(`${context.origin}/api/mobile/v1${path}`, {
         ...init, redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
         headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-          ...(path.startsWith('/music-requests') ? { 'X-Cadence-Album-Provider': 'quarry' } : {}),
+          ...(path.startsWith('/music-requests') ? { 'X-Cadence-Album-Provider': 'quarry', 'X-Cadence-Paged-Music': '1' } : {}),
           ...(access ? { Authorization: `Bearer ${access}` } : {}) },
       });
       this.check(context.generation);
@@ -249,7 +283,7 @@ export class SessionClient {
       if (missingTrack && !response.headers.get('content-type')?.includes('json')) throw new SessionError('deletion_unavailable');
       if (deletingMedia && response.ok && response.status !== 204) throw new SessionError('invalid_response');
       if (response.status === 403) throw new SessionError('access_denied');
-      if (albumReview && [404, 409].includes(response.status)) throw new SessionError('review_conflict');
+      if ((albumReview || path.startsWith('/intelligence/reviews/')) && [404, 409].includes(response.status)) throw new SessionError('review_conflict');
       if (review && response.status === 404) throw new SessionError(path.startsWith(RECORDING_REVIEW_PATH + '?') ? 'review_unsupported' : 'review_not_found');
       const reviewConflict = review && response.status === 409;
       if (reviewConflict && !response.headers.get('content-type')?.includes('json')) throw new SessionError('review_conflict');
@@ -311,10 +345,10 @@ export class SessionClient {
       }
       return value;
     } catch (error) { throw error instanceof SessionError ? error : new SessionError(youtubeImport ? 'youtube_import_unconfirmed' : 'network'); }
-    finally { clearTimeout(timeout); controller.abort(); }
+    finally { init.signal?.removeEventListener('abort',abort); clearTimeout(timeout); controller.abort(); }
   }
   async connect(input: string): Promise<Capabilities> {
-    if (this.saved) throw new SessionError('superseded');
+    if (this.saved || this.reapproval) throw new SessionError('superseded');
     const origin = normalizeOrigin(input);
     ++this.generation;
     this.origin = origin;
@@ -323,19 +357,84 @@ export class SessionClient {
   }
   async refreshCapabilities(): Promise<Capabilities> {
     const generation = this.generation;
-    const raw = object(await this.request('/capabilities'));
+    const server = await this.readCapabilities({ origin: this.origin, generation });
     this.check(generation);
+    if (this.saved && server.serverId !== this.saved.serverId) throw new SessionError('identity_changed');
+    this.server = server;
+    return server;
+  }
+  private async readCapabilities(context: RequestContext): Promise<Capabilities> {
+    const raw = object(await this.request('/capabilities', {}, undefined, context));
+    this.check(context.generation);
     if (raw.apiVersion !== 1 || typeof raw.serverId !== 'string' || typeof raw.name !== 'string' ||
       !Array.isArray(raw.capabilities) || !raw.capabilities.includes('device-sessions') || !Array.isArray(raw.mediaTypes)) throw new SessionError('incompatible');
-    if (this.saved && raw.serverId !== this.saved.serverId) throw new SessionError('identity_changed');
-    this.server = raw as unknown as Capabilities;
-    return this.server;
+    return raw as unknown as Capabilities;
   }
   async enroll(code: string, deviceName: string): Promise<void> {
+    if (this.reapproval) throw new SessionError('refresh_uncertain');
     if (!this.server || !this.origin) throw new SessionError('approval_required');
     const generation = this.generation;
     const next = envelope(await this.request('/sessions/enroll', { method: 'POST', body: JSON.stringify({ code: code.trim(), deviceName: deviceName.trim() }) }));
     await this.accept(next, generation);
+  }
+  private async rememberUncertain(generation: number): Promise<void> {
+    this.check(generation);
+    let retained: ListeningScope | undefined;
+    try { retained = await this.authority?.retainedScope?.(); }
+    catch { this.check(generation); throw new SessionError('storage'); }
+    this.check(generation);
+    if (!retained) throw new SessionError('storage');
+    const scope = { ...retained, origin: normalizeOrigin(retained.origin) };
+    if (this.saved && listeningScopeKey(scope) !== listeningScopeKey(this.listeningIdentity)) throw new SessionError('identity_changed');
+    this.origin = scope.origin;
+    this.token = undefined;
+    this.setReapproval(scope);
+  }
+  /** Replace an interrupted rotation only after explicit approval at the original server. */
+  async reapprove(code: string, deviceName: string): Promise<void> {
+    const retained = this.reapproval, authority = this.authority;
+    if (!retained || !authority?.retainedScope || !authority.reapprove) throw new SessionError('approval_required');
+    if (this.reapprovalAttempt === this.generation) throw new SessionError('superseded');
+    if (!code.trim() || !deviceName.trim()) throw new SessionError('invalid_enrollment');
+    const generation = ++this.generation, context = { origin: retained.origin, generation };
+    this.reapprovalAttempt = generation;
+    const checkOwner = async () => {
+      this.check(generation);
+      const scope = await authority.retainedScope!();
+      this.check(generation);
+      if (!scope) throw new SessionError('storage');
+      if (listeningScopeKey(scope) !== listeningScopeKey(retained)) throw new SessionError('identity_changed');
+    };
+    try {
+      const server = await this.readCapabilities(context);
+      if (server.serverId !== retained.serverId) throw new SessionError('identity_changed');
+      await checkOwner();
+      const response = await this.request('/sessions/enroll', { method: 'POST', body: JSON.stringify({
+        code: code.trim(), deviceName: deviceName.trim() }) }, undefined, context).catch(error => {
+        if (error instanceof SessionError && error.code === 'approval_required') throw new SessionError('invalid_enrollment');
+        throw error;
+      });
+      const next = envelope(response);
+      if (next.serverId !== retained.serverId || next.libraryId !== retained.libraryId ||
+        next.principalId !== retained.principalId || next.sessionId === retained.deviceSessionId)
+        throw new SessionError('identity_changed');
+      await this.persist(async () => {
+        await checkOwner();
+        await authority.reapprove!(retained, next);
+      });
+      this.check(generation);
+      // An initialized Android authority owns the sole durable grant. The legacy
+      // vault is never consulted for an interrupted rotation.
+      this.saved = save(retained.origin, next);
+      this.token = next;
+      this.server = server;
+      this.setReapproval(undefined);
+    } catch (error) {
+      this.check(generation);
+      throw error instanceof SessionError ? error : new SessionError('storage');
+    } finally {
+      if (this.reapprovalAttempt === generation) this.reapprovalAttempt = undefined;
+    }
   }
   private async accept(next: TokenEnvelope, generation: number, nativeCommitted = false) {
     this.check(generation);
@@ -359,6 +458,7 @@ export class SessionClient {
     this.saved = persisted; this.token = next;
   }
   restore(): Promise<boolean> {
+    if (this.reapproval) return Promise.reject(new SessionError('refresh_uncertain'));
     const generation = this.generation;
     if (this.restoration?.generation === generation) return this.restoration.promise;
     const promise = this.restoreSaved(generation);
@@ -382,7 +482,10 @@ export class SessionClient {
         saved = await this.vault.read();
         migrate = !!saved && !!this.authority;
       }
-    } catch (error) { throw error instanceof SessionError ? error : new SessionError('storage'); }
+    } catch (error) {
+      if (error instanceof SessionError && error.code === 'refresh_uncertain') await this.rememberUncertain(generation);
+      throw error instanceof SessionError ? error : new SessionError('storage');
+    }
     this.check(generation);
     if (!saved) {
       if (this.saved) this.forgetSession();
@@ -418,6 +521,7 @@ export class SessionClient {
     return true;
   }
   private refresh(rejectedAccessToken?: string): Promise<TokenEnvelope> {
+    if (this.reapproval) return Promise.reject(new SessionError('refresh_uncertain'));
     if (this.rotation) {
       const pending = this.rotation;
       if (!rejectedAccessToken) return pending;
@@ -437,6 +541,7 @@ export class SessionClient {
         await this.accept(next, generation, !!this.authority);
         return next;
       } catch (error) {
+        if (error instanceof SessionError && error.code === 'refresh_uncertain') await this.rememberUncertain(generation);
         if (generation === this.generation && error instanceof SessionError && ['approval_required', 'identity_changed'].includes(error.code)) {
           this.saved = undefined; this.token = undefined;
           await this.persist(async () => {
@@ -470,11 +575,27 @@ export class SessionClient {
     try { return await pending; }
     finally { this.pendingTrackDetails.delete(key); }
   }
+  async resolveTrackDetails(ids: readonly string[]): Promise<Map<string, Record<string, unknown>>> {
+    this.requireCapability('track-batch-resolution');
+    if (!ids.length || ids.length > 100 || !ids.every(uuid)) throw new SessionError('invalid_response');
+    const wanted = new Set(ids.map(id => id.toLowerCase()));
+    const raw = await this.requestCatalog('/tracks/resolve?' + [...wanted].map(id => 'id=' + id).join('&'));
+    if (!Array.isArray(raw) || raw.length > wanted.size) throw new SessionError('invalid_response');
+    const result = new Map<string, Record<string, unknown>>();
+    for (const value of raw) {
+      const row = object(value);
+      if (!uuid(row.id)) throw new SessionError('invalid_response');
+      const id = row.id.toLowerCase();
+      if (!wanted.has(id) || result.has(id)) throw new SessionError('invalid_response');
+      result.set(id, row);
+    }
+    return result;
+  }
   private async readCatalog(path: string): Promise<unknown> {
     const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
     const typed = new RegExp(`^(?:/spoken/(?:books|shows)(?:/${uuid})?|/assets/${uuid}/identity|/tracks/${uuid}/assets/${uuid}/identity|/podcasts/(?:feeds(?:/${uuid}(?:/episodes)?)?|episodes/${uuid}))(?:\\?[^#\\r\\n]*)?$`);
     if ((!/^\/(tracks|albums|artists)(?:\/[A-Za-z0-9-]+){0,2}(?:\?[^#\r\n]*)?$/.test(path) && !typed.test(path) &&
-      !/^\/library\/changes(?:\?[^#\r\n]*)?$/.test(path)) || path.length > 8192) {
+      !/^\/library\/(?:changes|baseline)(?:\?[^#\r\n]*)?$/.test(path)) || path.length > 8192) {
       throw new SessionError('invalid_response');
     }
     const generation = this.generation;
@@ -657,7 +778,7 @@ export class SessionClient {
     const token = await this.access();
     this.check(context.generation);
     let value: unknown;
-    const conflict = capability === 'music-requests' || capability === RECORDING_REVIEW_CAPABILITY ? undefined : 'collection';
+    const conflict = capability === 'music-requests' || capability === RECORDING_REVIEW_CAPABILITY || capability === INTELLIGENCE_CAPABILITY ? undefined : 'collection';
     try { value = await this.request(path, init, token.accessToken, context, conflict); }
     catch (error) {
       if (!(error instanceof SessionError) || error.code !== 'approval_required') throw error;
@@ -741,9 +862,9 @@ export class SessionClient {
     const v = await this.accountRequest('music-requests', '/music-requests/shared/download', { method: 'POST', body: JSON.stringify(input) });
     return this.sharedReceipt(v);
   }
-  async importYouTubeAudio(input: { operationId: string; url: string; title: string; artist: string; album: string }) {
+  async importYouTubeAudio(input: { operationId: string; url: string; title: string; artist: string; album: string; albumArtist?: string; trackNumber?: number }) {
     if (!uuid(input.operationId) || !youtubeVideoId(input.url)) throw new SessionError('invalid_shared_link');
-    if ([input.title, input.artist, input.album].some(value => value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))) {
+    if ((input.trackNumber != null && (!Number.isInteger(input.trackNumber) || input.trackNumber < 1 || input.trackNumber > 65535)) || [input.title, input.artist, input.album, input.albumArtist ?? ''].some(value => value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))) {
       throw new SessionError('invalid_shared_metadata');
     }
     const result = await this.accountRequest('music-requests', '/music-requests/shared/youtube', { method: 'POST', body: JSON.stringify(input) });
@@ -799,16 +920,17 @@ export class SessionClient {
   }
   async discoverySuggestions() { return this.parsed(discoverySuggestions, await this.accountRequest(DISCOVERY_CAPABILITY, '/discovery/suggestions')); }
   async discoveryAcquisition() { return this.parsed(discoveryAcquisition, await this.accountRequest(DISCOVERY_CAPABILITY, '/discovery/acquisition')); }
-  private async discoveryList<T>(path: string, offset: number, decode: (raw: unknown) => T, take = DISCOVERY_PAGE_SIZE) {
+  private async discoveryList<T>(path: string, offset: number, decode: (raw: unknown) => T, take = DISCOVERY_PAGE_SIZE, playable = false) {
     if (!count(offset) || !Number.isInteger(take) || take < 1 || take > MAX_DISCOVERY_PAGE_SIZE) throw new SessionError('invalid_response');
-    return this.parsed(v => discoveryPage(v, offset, decode, take),
-      await this.accountRequest(DISCOVERY_CAPABILITY, '/discovery/' + path + '?offset=' + offset + '&take=' + take));
+    return this.parsed(v => discoveryPage(v, offset, decode, take, playable),
+      await this.accountRequest(DISCOVERY_CAPABILITY, '/discovery/' + path + '?offset=' + offset + '&take=' + take + (playable ? '&playable=true' : '')));
   }
   async discoveryPlaylists(offset = 0) { return this.discoveryList('playlists', offset, discoveryPlaylist); }
   async discoveryMissing(offset = 0) { return this.discoveryList('missing', offset, discoverySlot); }
-  async discoveryPlaylistTracks(id: string, offset = 0, take = DISCOVERY_PAGE_SIZE) {
+  async discoveryPlaylistTracks(id: string, offset = 0, take = DISCOVERY_PAGE_SIZE, playable = false) {
     if (!validPlaylistId(id)) throw new SessionError('invalid_response');
-    return this.discoveryList('playlists/' + id, offset, discoverySlot, take);
+    if (playable) this.requireCapability('spotify-playable-pages');
+    return this.discoveryList('playlists/' + id, offset, discoverySlot, take, playable);
   }
   async favorites(after?: string): Promise<Page<string>> {
     return this.parsed(value => parsePage(value, parseId),
@@ -874,9 +996,14 @@ export class SessionClient {
   async musicRequestOptions(): Promise<RequestOptions> {
     return this.parsed(parseRequestOptions, await this.accountRequest('music-requests', '/music-requests/options'));
   }
+  async searchYouTubeMusic(mode: VideoMode, term: string, offset = 0, signal?:AbortSignal) {
+    const path = videoQuery(mode, term, offset);
+    return readVideoPage(await this.accountRequest('youtube-music-search', path, {signal}), mode, offset);
+  }
+
   async searchMusicRequests(provider: RequestProvider, kind: RequestKind, query: string, offset = 0): Promise<CandidatePage> {
     if (!validProvider(provider) || !validKind(kind) || typeof query !== 'string' || query.trim().length < 2 || query.trim().length > 160 ||
-        /[\u0000-\u001f\u007f]/.test(query) || !Number.isSafeInteger(offset) || offset < 0 || offset > 180 || offset % 20 !== 0) throw new SessionError('invalid_response');
+        /[\u0000-\u001f\u007f]/.test(query) || !Number.isSafeInteger(offset) || offset < 0 || offset > 2147483627 || offset % 20 !== 0) throw new SessionError('invalid_response');
     const params = new URLSearchParams({ provider, kind, q: query.trim(), offset: String(offset) });
     const page = this.parsed(parseCandidatePage, await this.accountRequest('music-requests', '/music-requests/search?' + params.toString()));
     if (page.items.some(item => item.provider !== provider || item.kind !== kind) || page.nextOffset !== undefined && page.nextOffset <= offset) throw new SessionError('invalid_response');
@@ -949,6 +1076,7 @@ export class SessionClient {
     ++this.generation;
     this.token = undefined; this.saved = undefined; this.rotation = undefined; this.server = undefined;
     this.origin = undefined;
+    this.setReapproval(undefined);
   }
   async logout(revokeRemote = true): Promise<boolean> {
     const origin = this.origin;

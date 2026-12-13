@@ -6,13 +6,15 @@ import { parseNativeCheckpoint, type NativeProgressCheckpoint, type NativeProgre
 export interface RecoveredListening { checkpoint: NativeProgressCheckpoint; journal: ListeningJournal }
 /** Must run before queue restoration can replace the native journal file. No remote GET occurs. */
 export async function recoverNativeListening(
-  journal: ListeningJournal | undefined,
+  getJournal: () => Promise<ListeningJournal | undefined>,
   read: () => Promise<{ spoken?: NativeProgressCheckpoint } | undefined>,
   stillCurrent: () => boolean,
 ): Promise<RecoveredListening | undefined> {
-  if (!journal || !stillCurrent()) return;
+  if (!stillCurrent()) return;
   const saved = await read();
   if (!saved?.spoken || !stillCurrent()) return;
+  const journal = await getJournal();
+  if (!journal || !stillCurrent()) return;
   const checkpoint = parseNativeCheckpoint(saved.spoken);
   const view = await journal.importNativeCheckpoint(checkpoint);
   if (!stillCurrent() || view.nativeContext?.bindingId !== checkpoint.bindingId) return;

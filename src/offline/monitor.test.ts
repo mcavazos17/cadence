@@ -9,6 +9,19 @@ function snapshot(state?: DownloadItem['state']): DownloadSnapshot {
   ] : [] };
 }
 
+test('a returned mutation publishes immediately and supersedes an older pending poll', async () => {
+  let complete!: (value: DownloadSnapshot) => void;
+  const reads: DownloadSnapshot[] = [];
+  const monitor = new DownloadMonitor(() => new Promise(done => { complete = done; }), row => reads.push(row), error => { throw error; });
+  monitor.setVisible(true);
+  const updated = snapshot('complete');
+  monitor.acceptMutation(updated);
+  complete(snapshot('queued'));
+  await new Promise<void>(done => setImmediate(done));
+  assert.deepEqual(reads, [updated]);
+  monitor.setVisible(false);
+});
+
 test('visible idle reads discover native work, follow progress and slow down after completion', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let current = snapshot(), calls = 0;

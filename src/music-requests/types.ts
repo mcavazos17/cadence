@@ -43,6 +43,8 @@ export interface MusicRequestActions {
   onPlayReady(request: MusicRequest, startIndex?: number): Promise<void>;
   albumReview?: AlbumReviewApi;
   checkServer?(): void | Promise<void>;
+  onYouTubeVideo?(id: string): void;
+  onPlayImported?(trackId: string, assetId: string): Promise<void>;
 }
 export const requestStatusLabels: Readonly<Record<RequestStatus, string>> = {
   queued: 'Queued', awaiting_approval: 'Approval pending', searching: 'Searching for a source', downloading: 'Downloading',

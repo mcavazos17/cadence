@@ -39,3 +39,13 @@ their separate approval boundary. A revised visual package needs its own record.
 ## November 23, 2026 · Navigation v2 approved
 
 Mikey approved all five boards in [Navigation v2](../design/navigation-review-v2/index.html) for native implementation. Music, Podcasts and Audiobooks are the primary destinations. The Fold6 uses a bottom bar on the cover and a labeled rail when unfolded. The player persists across media. Mikey also requested motion across navigation and controls, with the system and app accessibility settings respected.
+
+## December 3, 2026 · Fold Listening v1 music Now Playing
+
+Mikey approved the [Now Playing screen](../design/fold-listening-v1/player.html) with Vivid as the sole motion treatment. The native screen uses the current cover for its lighting, keeps the existing Cadence controls and supports a sideways sleeve drag. System and app reduced-motion preferences take precedence. The gatefold, timed mix and audiobook catch-up remain separate prototypes.
+
+On December 3, 2026 Mikey approved native implementation of the Fold Listening v1 [album gatefold](../design/fold-listening-v1/gatefold.html) and [I have 23 minutes](../design/fold-listening-v1/minutes.html). The gatefold opens from music Now Playing. The timed mix opens from Home and previews whole songs before replacing playback. Audiobook catch-up remains in design review.
+
+## December 12, 2026 · Glass player v71
+
+Mikey approved the [revised transition](../design/glass-player-v71/Cadence-glass.mp4) with a single continuous glass connection in both directions and no bubbles. The [Library, Search, and full player frames](../design/glass-player-v71/README.md) define the Midnight Sleeve layout. The mini-player and tab bar share a surface. Opening Now Playing leaves a compact navigation bar below the player. Preserve system insets, larger text, solid surfaces and reduced motion on device.

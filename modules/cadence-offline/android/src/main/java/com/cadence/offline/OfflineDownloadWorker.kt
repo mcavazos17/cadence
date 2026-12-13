@@ -64,7 +64,7 @@ class OfflineDownloadWorker(context: Context, parameters: WorkerParameters) : Wo
         if (complete.isFile && complete.length() == job.length && job.offset == job.length) {
           val sha = store.hashFile(complete, job.scope, ::active)
           OfflineProtocol.verifyDigest(job.expectedSha256, sha)
-          store.update(id, generation) { it.copy(state = "complete", sha256 = sha, error = null, failures = 0) }
+          store.completeVerified(id, generation, sha, complete)
           return Result.success()
         }
         val offset = OfflineProtocol.recoverOffset(job.offset, if (partial.exists()) partial.length() else 0, job.length)
@@ -93,7 +93,7 @@ class OfflineDownloadWorker(context: Context, parameters: WorkerParameters) : Wo
           if (partial.length() != job.length || !partial.renameTo(complete)) throw OfflineFailure("storage")
           store.syncDirectory()
           active()
-          store.update(id, generation) { it.copy(state = "complete", sha256 = sha, error = null, failures = 0) }
+          store.completeVerified(id, generation, sha, complete)
         } else {
           job = store.update(id, generation) { it.copy(state = "queued") }
           // Bounded worker slices avoid long-running dataSync/foreground-service quotas.

@@ -1,5 +1,37 @@
 # Attributed music metadata
 
+## Shared catalog profiles
+
+Mobile first asks Cadence for the current artist, album or recording by library
+ID. The server stores verified profiles and image data in its private SQLite
+database. A phone keeps up to 128 recent responses in memory for five minutes.
+Concurrent readers share the same request within one account. A failed or
+missing lookup can be retried immediately. A change of account or a metadata
+reset invalidates outstanding results.
+
+The player and album view can display additional facts with source links.
+Shared profiles may use an Apple Music or Deezer identity when the provider,
+entity type and numeric ID match the source link. These IDs stay separate from
+manual MusicBrainz and Wikidata choices. When providers confirm the same value,
+the app shows the fact once and attributes the agreement in the source list.
+An album title alone cannot identify an edition. The server checks current
+catalog identity, and an explicit artist selection takes precedence. If a
+profile is unavailable, existing public lookups can still fill in details.
+
+## Discovery
+
+My Library ranks locally mirrored music. Find Music keeps Apple, MusicBrainz
+and YouTube results separate because their identifiers refer to different
+kinds of records. A storefront search grows the mixed window first, then
+unions independent artist, album and song windows by type and public ID.
+Apple can repeat the first page when given an offset. Literal matches and
+spelling suggestions keep independent continuations.
+
+MusicBrainz requests use the selected recording or release group ID.
+YouTube searches fetch metadata only. Preview and import use the same video
+ID. Album imports preserve the selected tracks in playlist order and save
+individual operation IDs and receipts, so a retry can skip completed tracks.
+
 ## Details on the player and audiobook pages
 
 The expanded music player looks up recording facts by song, credited artist and album. A single matching Apple Music record can supply genre, release year, disc, track number and an explicit-content label. A duration disagreement greater than three seconds excludes a recording when both durations are known. The result links to its catalog entry. Playback and Deezer previews use their existing sources. [Apple Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/UnderstandingSearchResults.html)

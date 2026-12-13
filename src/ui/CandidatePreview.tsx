@@ -13,21 +13,27 @@ import { useCadenceTheme } from './theme';
 import { GlassSheet, SheetScrollView } from './GlassSheet';
 
 interface PreviewRequest { candidate: PreviewSelection; preferredSong?: string }
-const PreviewContext = createContext<((value: PreviewRequest) => void) | null>(null);
+const PreviewContext = createContext<((value: PreviewRequest) => () => void) | null>(null);
 
 export function PreviewHost({ children }: React.PropsWithChildren) {
   const [opened, setOpened] = useState<PreviewRequest | null>(null);
   const close = useCallback(() => setOpened(null), []);
-  return <PreviewContext.Provider value={setOpened}>{children}
+  const open = useCallback((request:PreviewRequest) => {
+    setOpened(request);
+    return () => setOpened(current => current===request ? null : current);
+  },[]);
+  return <PreviewContext.Provider value={open}>{children}
     {opened && <PreviewSheet key={JSON.stringify([opened.candidate.kind, opened.candidate.artist, opened.candidate.title, opened.candidate.albumTitle, opened.candidate.year, opened.preferredSong])} {...opened} onClose={close} />}
   </PreviewContext.Provider>;
 }
 
-export function CandidatePreview({ candidate, preferredSong, compact }: PreviewRequest & { compact?: boolean }) {
+export function CandidatePreview({ candidate, preferredSong, compact, closeOnUnmount=false }: PreviewRequest & { compact?: boolean; closeOnUnmount?:boolean }) {
   const open = useContext(PreviewContext);
+  const closeOwned=useRef<undefined|(()=>void)>(undefined);
+  useEffect(()=>()=>{if(closeOnUnmount) closeOwned.current?.();},[closeOnUnmount]);
   if (!open || !previewSearchTerm(candidate)) return null;
   const label = 'Preview ' + candidate.title + ' by ' + candidate.artist;
-  const press = () => open({ candidate, preferredSong });
+  const press = () => { closeOwned.current=open({ candidate, preferredSong }); };
   return compact ? <IconButton label={label} name="play" onPress={press} /> :
     <ActionButton secondary icon="play" label="Preview" accessibilityLabel={label} onPress={press} />;
 }

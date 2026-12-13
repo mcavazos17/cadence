@@ -21,6 +21,8 @@ internal class QueueJournal private constructor(private val context: Context) {
   private val io = Executors.newSingleThreadExecutor()
   private val epoch = AtomicLong()
   private val file = AtomicFile(File(context.noBackupFilesDir, "cadence-queue-v1.json"))
+  // IO executor only. A later capture can update the approved queue's place, never opt in a new queue.
+  private var approvedCapture: QueueJournalModel.ApprovedCapture? = null
   private val broker = CadenceNativeSession.get(context)
   private data class Binding(val playlist: AudioPlaylist, val scope: OfflineScope, val refs: JSONArray,
     val generation: Long, val listener: Player.Listener, var spoken: SpokenQueueCheckpoint? = null)
@@ -42,6 +44,22 @@ internal class QueueJournal private constructor(private val context: Context) {
   private fun syncDirectory() {
     val descriptor = Os.open(context.noBackupFilesDir.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
+  }
+  private fun commit(document: JSONObject, scope: OfflineScope, generation: Long) {
+    fun checkOwner() {
+      if (epoch.get() != generation) throw OfflineFailure("superseded")
+      check(scope)
+    }
+    checkOwner()
+    val bytes = document.toString().toByteArray(Charsets.UTF_8)
+    if (bytes.size > 65536) throw OfflineFailure("storage")
+    val output = file.startWrite()
+    try {
+      output.write(bytes); output.fd.sync()
+      checkOwner()
+      file.finishWrite(output)
+    } catch (failure: Exception) { file.failWrite(output); throw failure }
+    syncDirectory()
   }
   fun attach(playlist: AudioPlaylist, raw: String) {
     val generation = epoch.incrementAndGet()
@@ -123,48 +141,53 @@ internal class QueueJournal private constructor(private val context: Context) {
         player.playbackParameters.speed.toDouble(), when (player.repeatMode) { Player.REPEAT_MODE_ONE -> "one"; Player.REPEAT_MODE_ALL -> "all"; else -> "off" },
         player.shuffleModeEnabled, player.seekBackIncrement / 1000.0, player.seekForwardIncrement / 1000.0)
       value.spoken?.capture(index, positionMs)?.let { state.put("spoken", it) }
-      val bytes = JSONObject().put("version", 1).put("scope", scopeJson(value.scope)).put("state", state).toString().toByteArray(Charsets.UTF_8)
       io.execute {
         if (epoch.get() != value.generation) return@execute
         try {
-          check(value.scope)
-          val output = file.startWrite()
-          try {
-            output.write(bytes); output.fd.sync()
-            if (epoch.get() != value.generation) { file.failWrite(output); return@execute }
-            check(value.scope); file.finishWrite(output); syncDirectory()
-          } catch (failure: Exception) { file.failWrite(output); throw failure }
+          val retainApproval = approvedCapture?.matches(value.generation, state) == true
+          commit(QueueJournalModel.envelope(value.scope, state, retainApproval), value.scope, value.generation)
         } catch (_: Exception) { /* Playback continues; a partial journal never replaces the prior commit. */ }
       }
     } catch (_: Exception) { /* Invalid/cleared scope stops observation without persisting new state. */ }
   }
-  fun read(): JSONObject? = io.submit<JSONObject?> {
-    val scope = currentScope()
-    if (scope == null) { file.delete(); syncDirectory(); return@submit null }
-    try {
-      val bytes = file.openRead().use { input ->
-        val output = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(4096)
-        while (true) {
-          val count = input.read(buffer)
-          if (count < 0) break
-          if (output.size() + count > 65536) throw OfflineFailure("storage")
-          output.write(buffer, 0, count)
-        }
-        output.toByteArray()
-      }
-      val value = JSONObject(String(bytes, Charsets.UTF_8))
-      val previous = parseScope(value.getJSONObject("scope"))
-      if (value.getInt("version") != 1 || previous != scope) { file.delete(); syncDirectory(); return@submit null }
-      check(scope)
-      QueueJournalModel.validateState(value.getJSONObject("state"))
-    } catch (_: java.io.FileNotFoundException) { null }
-    catch (_: Exception) { file.delete(); syncDirectory(); null }
+  fun prepareReapproval(): Boolean = io.submit<Boolean> {
+    val scope = currentScope() ?: return@submit false
+    val generation = epoch.get()
+    QueueJournalModel.prepareReapproval(scope, ::readBytes, ::check) { document ->
+      commit(document, scope, generation)
+      approvedCapture = QueueJournalModel.ApprovedCapture(generation, document.getJSONObject("state"))
+    }
   }.get()
+  fun read(): JSONObject? = io.submit<JSONObject?> {
+    val scope = currentScope() ?: return@submit null
+    val generation = epoch.get()
+    QueueJournalModel.readScopedState(scope, ::readBytes, ::check, { file.delete(); syncDirectory() }) { document ->
+      commit(document, scope, generation)
+      approvedCapture = null
+    }
+  }.get()
+  private fun readBytes(): ByteArray? {
+    val input = try { file.openRead() }
+    catch (failure: java.io.FileNotFoundException) {
+      if (file.baseFile.exists()) throw failure
+      return null
+    }
+    return input.use {
+      val output = java.io.ByteArrayOutputStream()
+      val buffer = ByteArray(4096)
+      while (true) {
+        val count = it.read(buffer)
+        if (count < 0) break
+        if (output.size() + count > 65536) throw OfflineFailure("storage")
+        output.write(buffer, 0, count)
+      }
+      output.toByteArray()
+    }
+  }
   fun clear() {
     epoch.incrementAndGet()
     pending = null
     main.post { pendingSpoken = null; unbind() }
-    io.submit { file.delete(); syncDirectory() }.get()
+    io.submit { file.delete(); syncDirectory(); approvedCapture = null }.get()
   }
 }

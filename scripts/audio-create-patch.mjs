@@ -16,6 +16,9 @@ const sessionBridge = `    Function("cadenceSessionVersion") { 1 }
     AsyncFunction("cadenceSessionInstall") Coroutine { origin: String, envelope: String ->
       kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).install(origin, envelope) }
     }
+    AsyncFunction("cadenceSessionReapprove") Coroutine { expected: String, envelope: String ->
+      kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).reapprove(expected, envelope) }
+    }
     AsyncFunction("cadenceSessionImport") Coroutine { saved: String ->
       kotlinx.coroutines.withContext(Dispatchers.IO) { CadenceNativeSession.get(context).importSaved(saved) }
     }

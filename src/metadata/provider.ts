@@ -1,9 +1,11 @@
+import type { Enrichment } from './shared-profiles';
 /** Public, credential-free metadata. Identity is selected before biography/art lookup. */
 export type JsonFetch = (url: string) => Promise<unknown>;
 export interface ArtistCandidate { id: string; name: string; detail: string; musicBrainzId?: string }
 export interface Attribution { label: string; url: string; license?: string; licenseUrl?: string }
 export interface MetadataImage { url: string; credit: Attribution; aspectRatio?: number }
-export interface MusicProfile { id: string; title: string; facts?: string; description?: string; descriptionCredit?: Attribution; image?: MetadataImage; source: Attribution }
+export interface ArtistDetail { label: string; value: string }
+export interface MusicProfile extends Enrichment { id: string; title: string; facts?: string; artistDetails?: ArtistDetail[]; description?: string; descriptionCredit?: Attribution; image?: MetadataImage; source: Attribution }
 export interface ArtistMatch { candidates: ArtistCandidate[]; selected?: ArtistCandidate }
 export const mbid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 export const metadataId = (value: unknown): value is string => typeof value === 'string' && (mbid.test(value) || /^wd-Q[1-9]\d*$/.test(value));
@@ -124,16 +126,50 @@ export async function matchRelease(get: JsonFetch, title: string, artistId: stri
   return ids.length === 1 ? ids[0] : undefined;
 }
 
+function artistDetails(row: Record<string, any>): ArtistDetail[] {
+  const details: ArtistDetail[] = [];
+  function add(label: string, values: unknown[], separator = ' · ') {
+    const value = [...new Set(values.map(v => plain(v, 240)).filter(Boolean))].join(separator);
+    if (value) details.push({ label, value });
+  }
+  const person = row.type === 'Person', lifespan = object(row['life-span']);
+  add('Artist type', [row.type]);
+  add('Genres', Array.isArray(row.genres) ? row.genres.map(g => g?.name) : []);
+  add(person ? 'Birthplace' : 'Origin', [object(row['begin-area']).name]);
+  add('Area', [object(row.area).name ?? row.country]);
+  if (object(row.area).name && row.country !== object(row.area)['iso-3166-1-codes']?.[0]) add('Country code', [row.country]);
+  add(person ? 'Born' : 'Formed', [lifespan.begin]);
+  add(person ? 'Died' : 'Ended', [lifespan.end]);
+  add(person ? 'Place of death' : 'End area', [object(row['end-area']).name]);
+  if (person) add('Gender', [row.gender]);
+  add('Also known as', Array.isArray(row.aliases) ? row.aliases.map(a => a?.name).filter(name => name !== row.name) : []);
+  if (row['sort-name'] !== row.name) add('Sort name', [row['sort-name']]);
+  const membership = (Array.isArray(row.relations) ? row.relations : []).filter(r => r?.type === 'member of band' && r.artist?.name);
+  for (const [direction, label] of [['backward', 'Members'], ['forward', 'Groups']] as const) {
+    add(label, membership.filter(r => r.direction === direction).map(r => {
+      const begin = plain(r.begin, 12), end = plain(r.end, 12);
+      const dates = begin && end ? begin + '–' + end : begin ? 'from ' + begin : end ? 'until ' + end : '';
+      const roles = array(r.attributes).filter(a => typeof a === 'string');
+      return [r.artist.name, [...roles, dates].filter(Boolean).join(', ')].filter(Boolean).join(' — ');
+    }), '\n');
+  }
+  add('Artist note', [row.disambiguation]);
+  return details;
+}
+
 /** Only canonical MusicBrainz relations determine the encyclopedia page; never a name search. */
 export async function loadProfile(get: JsonFetch, kind: 'artist' | 'release-group', id: string): Promise<MusicProfile> {
   if (!mbid.test(id)) throw new Error('Choose a valid artist.');
-  const row = object(await get(`https://musicbrainz.org/ws/2/${kind}/${id}?inc=url-rels&fmt=json`));
+  const includes = kind === 'artist' ? 'url-rels+artist-rels+aliases+genres' : 'url-rels';
+  const row = object(await get(`https://musicbrainz.org/ws/2/${kind}/${id}?inc=${includes}&fmt=json`));
   if (row.id !== id || !plain(row.name ?? row.title)) throw new Error('The metadata identity changed.');
   const profile: MusicProfile = { id, title: plain(row.name ?? row.title, 300),
     facts: [...new Set([row.type ?? row['primary-type'], ...array(row['secondary-types']), object(row['begin-area']).name, object(row.area).name ?? row.country,
       object(row['life-span']).begin ?? row['first-release-date'], row.disambiguation].map(x => plain(x, 200)).filter(Boolean))].join(' · '),
     source: { label: 'MusicBrainz', url: `https://musicbrainz.org/${kind}/${id}`, license: 'CC0' } };
-  const relations = array(row.relations);
+  if (kind === 'artist') profile.artistDetails = artistDetails(row);
+  // Memberships may precede the encyclopedia/portrait links on a heavily credited artist.
+  const relations = Array.isArray(row.relations) ? row.relations.filter(r => r?.url) : [];
   const wd = relations.find(x => x.type === 'wikidata' && publicUrl(object(x.url).resource, ['www.wikidata.org', 'wikidata.org']));
   const wdUrl = wd && new URL(wd.url.resource);
   const qid = wdUrl && /^\/wiki\/(Q[1-9]\d*)$/.exec(wdUrl.pathname)?.[1];

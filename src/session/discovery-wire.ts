@@ -82,10 +82,11 @@ export function discoverySlot(raw: unknown): DiscoverySlot {
   }
   return invalid();
 }
-export function discoveryPage<T>(raw: unknown, offset: number, decode: (item: unknown) => T, take = DISCOVERY_PAGE_SIZE): OffsetPage<T> {
+export function discoveryPage<T>(raw: unknown, offset: number, decode: (item: unknown) => T, take = DISCOVERY_PAGE_SIZE, filtered = false): OffsetPage<T> {
   const v = record(raw);
   if (!Array.isArray(v.items) || v.items.length > take) return invalid();
-  if (v.nextOffset != null && (!count(v.nextOffset) || v.nextOffset !== offset + v.items.length || !v.items.length)) return invalid();
+  if (v.nextOffset != null && (!count(v.nextOffset) || v.nextOffset <= offset ||
+    (filtered ? v.nextOffset < offset + v.items.length : v.nextOffset !== offset + v.items.length))) return invalid();
   return { items: v.items.map(decode), nextOffset: v.nextOffset == null ? undefined : v.nextOffset as number };
 }
 export function discoveryWeek(raw: unknown): DiscoveryWeek {

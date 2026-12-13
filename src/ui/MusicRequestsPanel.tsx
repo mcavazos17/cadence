@@ -1,5 +1,7 @@
+import type { SearchHelp } from '../discovery/search-help';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, AppState, BackHandler, FlatList, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, ScrollView } from './DockScroll';
 import { uuid } from 'expo';
 import { MusicRequestsModel } from '../music-requests/model';
 import { isAlbumProvider, releaseQuery, requestIsPlayable, requestPlaybackBlocks, requestProgress, type MusicCandidate, type MusicRequest, type MusicRequestActions, type RequestKind, type RequestProvider } from '../music-requests/types';
@@ -18,16 +20,17 @@ import { MotionPressable, MotionScene } from './Motion';
 import { useCadenceTheme } from './theme';
 
 interface PanelProps {
+  help?: SearchHelp;
   actions?: MusicRequestActions; mode: 'discover' | 'requests'; query: string; onRequests: () => void; searchAttempt?: number;
   libraryItems?: CatalogEntry[]; review?: ProviderReview; albumLookup?: string; preferredSong?: string; onSongAlbum?: (release: SongRelease) => void; onBrowseArtists?: () => void;
 }
-export function MusicRequestsPanel({ libraryItems, actions, mode, query, onRequests, searchAttempt = 0, albumLookup, preferredSong, onSongAlbum }: PanelProps) {
+export function MusicRequestsPanel({ help, libraryItems, actions, mode, query, onRequests, searchAttempt = 0, albumLookup, preferredSong, onSongAlbum }: PanelProps) {
   const { colors } = useCadenceTheme();
   if (!actions?.enabled) return <View style={styles.unavailable}><Icon name="music" size={32} color={colors.accent} />
     <Title style={styles.emptyTitle}>Music requests</Title><Label tone="secondary">Enable music requests on your Cadence Server to find missing tracks and albums here. Your existing music is ready in Library.</Label>
     {actions?.checkServer ? <ActionButton secondary label="Check server again" icon="refresh" onPress={() => void actions.checkServer?.()} /> : null}
   </View>;
-  if (mode === 'discover' && onSongAlbum && !albumLookup) return <MusicCatalogSearch key={JSON.stringify([actions.scopeKey, query, searchAttempt])} query={query} libraryItems={libraryItems}
+  if (mode === 'discover' && onSongAlbum && !albumLookup) return <MusicCatalogSearch help={help} key={actions.scopeKey} attempt={searchAttempt} query={query} libraryItems={libraryItems}
     actions={actions} onRequests={onRequests}
     renderProvider={(review, browseArtists) => <EnabledRequests key={JSON.stringify([actions.scopeKey, review])} actions={actions} mode="discover" query={review.term}
       review={review} preferredSong={review.preferredSong} onRequests={onRequests} onSongAlbum={onSongAlbum} onBrowseArtists={browseArtists} />} />;

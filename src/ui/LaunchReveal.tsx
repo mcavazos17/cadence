@@ -16,23 +16,20 @@ export function LaunchReveal({ children, onReady }: React.PropsWithChildren<{ on
   const [progress] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (!laidOut || !visible) return;
-    // The initial theme is conservative until system and saved motion preferences resolve.
-    const timer = setTimeout(() => {
-      Animated.timing(progress, {
-        toValue: 1, duration: reducedMotion ? 120 : 1050, easing: Easing.linear,
-        useNativeDriver: true, isInteraction: false,
-      }).start(({ finished }) => {
-        if (finished) { launchShown = true; setVisible(false); }
-      });
-    }, reducedMotion ? 80 : 0);
-    return () => { clearTimeout(timer); progress.stopAnimation(); };
+    Animated.timing(progress, {
+      toValue: 1, duration: reducedMotion ? 120 : 320, easing: Easing.linear,
+      useNativeDriver: true, isInteraction: false,
+    }).start(({ finished }) => {
+      if (finished) { launchShown = true; setVisible(false); }
+    });
+    return () => progress.stopAnimation();
   }, [laidOut, visible, reducedMotion, progress]);
 
   return <View style={styles.fill} onLayout={() => { if (!laidOut) { setLaidOut(true); onReady?.(); } }}>
     {children}
     {visible && <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden style={[styles.curtain, { opacity: progress.interpolate({
-        inputRange: [0, reducedMotion ? .01 : .56, 1], outputRange: [1, 1, 0],
+        inputRange: [0, 1], outputRange: [1, 0],
       }) }]}>
       <View style={styles.mark}>
         <Svg width="100%" height="100%" viewBox={pulse.viewBox}><Path d={pulse.path} fill="#F9F5F9" /></Svg>

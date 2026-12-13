@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import type {
   PlayableDiscoveryTrack,
   RediscoveryMix as Mix,
@@ -21,6 +22,7 @@ import {
   rediscoveryTitle,
 } from './spotify-history-label';
 import { useCadenceTheme } from './theme';
+import type { MusicQueue } from '../playback/music-continuation';
 
 export interface RediscoveryApi {
   discoveryRediscovery(): Promise<Mix>;
@@ -28,7 +30,7 @@ export interface RediscoveryApi {
 interface Props {
   api: RediscoveryApi;
   play: (
-    items: PlayableDiscoveryTrack[],
+    queue: MusicQueue<PlayableDiscoveryTrack>,
     active: () => boolean,
     shuffle?: boolean,
   ) => Promise<void>;
@@ -72,7 +74,7 @@ export function RediscoveryMix({ api, play, onBack, onReview }: Props) {
     setStarting(true);
     setPlayError(false);
     try {
-      await play(mix.items.slice(index), () => alive.current, shuffle);
+      await play({ items: mix.items, index }, () => alive.current, shuffle);
     } catch {
       if (alive.current) setPlayError(true);
     } finally {

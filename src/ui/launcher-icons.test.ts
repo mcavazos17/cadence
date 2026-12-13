@@ -46,17 +46,25 @@ test('every alternative has complete legacy, adaptive and Android themed icon re
     const res=join(temp,'app','src','main','res');
     for (const icon of icons.slice(1)) {
       const key='cadence_icon_'+icon.id.toLowerCase();
+      const maskName=icon.layers?key+'_mask':'cadence_icon_mask';
       const [old,adaptive,themed,background,foreground,mask]=await Promise.all([
         'mipmap-anydpi/'+key, 'mipmap-anydpi-v26/'+key, 'mipmap-anydpi-v33/'+key,
-        'drawable/'+key+'_bg','drawable/'+key+'_fg','drawable/cadence_icon_mask',
+        'drawable/'+key+'_bg','drawable/'+key+'_fg','drawable/'+maskName,
       ].map(part=>readFile(join(res,part+'.xml'),'utf8')));
       assert.ok(old!.includes(icon.ink) && old!.includes(icon.start) && old!.includes('<clip-path'));
       for(const xml of [adaptive!,themed!]) {
         assert.ok(xml.includes('@drawable/'+key+'_fg') && xml.includes('@drawable/'+key+'_bg'));
       }
-      assert.ok(!adaptive!.includes('monochrome')); assert.ok(themed!.includes('@drawable/cadence_icon_mask'));
+      assert.ok(!adaptive!.includes('monochrome')); assert.ok(themed!.includes('@drawable/'+maskName));
       assert.ok(background!.includes(icon.start) && background!.includes(icon.end));
       assert.ok(foreground!.includes(icon.ink)); assert.ok(mask!.includes('#FFFFFF'));
+      if (icon.layers) {
+        for (const layer of icon.layers) {
+          assert.ok(old!.includes(layer.path) && foreground!.includes(layer.path));
+          assert.ok(foreground!.includes(layer.fill ?? icon.ink));
+        }
+        assert.ok(mask!.includes(icon.mask ?? icon.layers[0]!.path));
+      }
     }
   } finally { await rm(temp,{recursive:true,force:true}); }
 });

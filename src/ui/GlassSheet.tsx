@@ -1,3 +1,4 @@
+import { DockClearance } from './DockScroll';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
   useWindowDimensions, type FlatListProps, type KeyboardEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
@@ -7,7 +8,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, wi
 import { scheduleOnRN } from 'react-native-worklets';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { glassMaterial, sheetGeometry, sheetPullIntent, shouldDismissSheet } from './glass';
+import { canStartSheetPull, glassMaterial, sheetGeometry, sheetPullIntent, shouldDismissSheet } from './glass';
 import { palettes } from './palettes';
 import { useCadenceTheme } from './theme';
 
@@ -65,10 +66,10 @@ export function GlassSheet({ visible = true, onBack, onDismiss, ...props }: Shee
   const presented = visible || (hold && retained);
   const departed = useCallback(() => setRetained(false), []);
   const back = () => { if (!props.dismissDisabled && !closing.get()) (onBack ?? props.onRequestClose)(); };
-  return <Modal visible={presented} transparent presentationStyle="overFullScreen"
+  return <Modal visible={presented} transparent hardwareAccelerated={props.fullScreen} presentationStyle="overFullScreen"
     animationType={reducedMotion || props.fullScreen ? 'none' : 'fade'} statusBarTranslucent navigationBarTranslucent
     onRequestClose={back} onDismiss={onDismiss} supportedOrientations={['portrait', 'landscape']}>
-    {presented && <SheetFrame {...props} visible={visible} departed={departed} closing={closing} />}
+    {presented && <DockClearance.Provider value={0}><SheetFrame {...props} visible={visible} departed={departed} closing={closing} /></DockClearance.Provider>}
   </Modal>;
 }
 
@@ -89,10 +90,11 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   const atTop = useSharedValue(true);
   const origin = useSharedValue({ x: 0, y: 0 });
   const fallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef({ onRequestClose, dismissDisabled, reducedMotion: theme.reducedMotion });
+  const latest = useRef({ onRequestClose, dismissDisabled, visible, reducedMotion: theme.reducedMotion });
   useLayoutEffect(() => {
-    latest.current = { onRequestClose, dismissDisabled, reducedMotion: theme.reducedMotion };
-  }, [onRequestClose, dismissDisabled, theme.reducedMotion]);
+    latest.current = { onRequestClose, dismissDisabled, visible, reducedMotion: theme.reducedMotion };
+    if (!visible) clearTimeout(fallback.current);
+  }, [onRequestClose, dismissDisabled, visible, theme.reducedMotion]);
   useEffect(() => {
     const onKeyboard = (event: KeyboardEvent) => setKeyboardTop(event.endCoordinates.screenY);
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', onKeyboard);
@@ -106,8 +108,11 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
   }, [translation, closing]);
 
   const finish = useCallback(() => {
-    // A busy action can veto a dismissal. Restore the surface if the same sheet stays mounted.
+    // A controlled sheet can stay open after a close request. Release the drag latch
+    // in that case without interrupting a fullscreen exit already accepted by its owner.
+    clearTimeout(fallback.current);
     fallback.current = setTimeout(() => {
+      if (!latest.current.visible) return;
       closing.set(false);
       translation.set(latest.current.reducedMotion ? 0 : withSpring(0, { damping: 28, stiffness: 320 }));
     }, 80);
@@ -133,7 +138,8 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
     onTouchesDown: e => {
       'worklet';
       const finger = e.allTouches[0];
-      if (!finger || e.numberOfTouches !== 1 || closing.get() || (finger.y > 48 && !atTop.get())) {
+      if (!finger || e.numberOfTouches !== 1 || closing.get() ||
+          !canStartSheetPull(finger.y, !!fullScreen, insets.top, atTop.get())) {
         GestureStateManager.fail(e.handlerTag);
         return;
       }
@@ -157,8 +163,7 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
       'worklet';
       if (!e.canceled && shouldDismissSheet(e.absoluteY - origin.get().y, e.velocityY / 1000, actualHeight.get())) {
         closing.set(true);
-        if (fullScreen) scheduleOnRN(onRequestClose);
-        else if (reducedMotion) scheduleOnRN(finish);
+        if (fullScreen || reducedMotion) scheduleOnRN(finish);
         else translation.set(withTiming(actualHeight.get(), { duration: 150 }, finished => {
           if (finished) scheduleOnRN(finish);
         }));
@@ -183,7 +188,7 @@ function SheetFrame({ children, onRequestClose, dismissDisabled, accessibilityLa
       style={[styles.sheet, dragStyle, { maxHeight, marginBottom: offset, paddingLeft: insets.left, paddingRight: insets.right,
         paddingBottom: safeBottom, borderColor: glass.edge, borderTopColor: glass.highlight,
         backgroundColor: nativeGlass ? 'transparent' : glass.sheet,
-        backgroundImage: fullScreen || nativeGlass ? undefined : glass.panel.backgroundImage },
+        backgroundImage: fullScreen || nativeGlass ? undefined : theme.cyberpunk || dark ? glass.playerGradient : glass.panel.backgroundImage },
         fullScreen && { flex: 1, maxHeight: '100%', paddingTop: insets.top, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderWidth: 0, backgroundColor: colors.background }]}>
       {nativeGlass && <GlassView accessible={false} pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glass]}
         glassEffectStyle="regular" colorScheme={appearance} tintColor={colors.surface + '8C'} />}

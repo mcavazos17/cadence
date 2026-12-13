@@ -10,6 +10,7 @@ interface JournalModule {
   journalAttach?(playlist: AudioPlaylist, descriptor: string): void;
   journalDetach?(playlist: AudioPlaylist): void;
   journalRead?(): Promise<string>;
+  journalPrepareReapproval?(): Promise<string>;
   journalClear?(): Promise<string>;
   journalSetSpoken?(playlist: AudioPlaylist, descriptor: string | null): boolean;
   scope?(): Promise<string>;
@@ -50,17 +51,33 @@ export function setQueueSpokenContext(context: NativeProgressContext | null, res
   const descriptor = context ? JSON.stringify({ ...parseNativeContext(context), sequenceFloor: resumeSequence }) : null;
   return native.journalSetSpoken(activePlaylist, descriptor);
 }
-export async function readQueueJournal(): Promise<SavedQueue | undefined> {
+export async function readQueueJournal(requireReadable = false): Promise<SavedQueue | undefined> {
   if (!native?.journalRead) return;
   try {
     const raw = await native.journalRead();
-    if (raw.length > 65536) return;
+    if (raw.length > 65536) throw new Error();
     const result = JSON.parse(raw) as { ok?: boolean; value?: unknown };
-    return result.ok && result.value ? parseJournal(result.value) : undefined;
-  } catch { return; }
+    if (result.ok !== true || !('value' in result)) throw new Error();
+    return result.value === null ? undefined : parseJournal(result.value);
+  } catch {
+    if (requireReadable) throw new Error('The saved queue could not be read.');
+    return;
+  }
 }
 export async function clearQueueJournal(): Promise<void> {
   if (!native?.journalClear) return;
   const raw = await native.journalClear();
   if (raw.length > 65536 || JSON.parse(raw)?.ok !== true) throw new Error('The saved queue could not be cleared.');
+}
+
+/** The native journal marks eligible streamed music while its original device session is still identifiable. */
+export async function prepareQueueReapproval(): Promise<void> {
+  if (!native?.journalPrepareReapproval) return;
+  const failure = 'Cadence could not save your queue for device approval. Try again.';
+  try {
+    const raw = await native.journalPrepareReapproval();
+    if (raw.length > 1024) throw new Error();
+    const result = JSON.parse(raw);
+    if (result?.ok !== true || typeof result.value !== 'boolean') throw new Error();
+  } catch { throw new Error(failure); }
 }

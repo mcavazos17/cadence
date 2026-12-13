@@ -10,8 +10,8 @@ function palette(name: string, appearance: Appearance, colors: CadenceColors): P
 export const palettes = {
   dark: palette('Midnight Signal', 'dark', {background:'#041018',surface:'#101E28',raised:'#1D313E',text:'#F3F6F7',secondary:'#B2C3CF',accent:'#5CE0D4',onAccent:'#082C2B',border:'#384E5C',soft:'#153544',error:'#FFB4A5',highlight:'#A4C6D7'}),
   light: palette('Daylight', 'light', {background:'#F7FAF9',surface:'#E9F0EF',raised:'#DCE9E6',text:'#14272C',secondary:'#3D5157',accent:'#006E66',onAccent:'#FFFFFF',border:'#CEDCDB',soft:'#D8EFEA',error:'#A23424',highlight:'#006E66'}),
-  // Keep the stored preference key used by the original yellow-accented default.
-  cyberpunk: palette('Midnight Sleeve', 'dark', {background:'#030C12',surface:'#101D26',raised:'#20313D',text:'#F5F7F7',secondary:'#B7C6D0',accent:'#FFE500',onAccent:'#121508',border:'#384E5D',soft:'#153246',error:'#FFAAA8',highlight:'#A8C9DC'}),
+  // Keep the saved preference key so the new look follows the existing choice.
+  cyberpunk: palette('Cyberpunk 2077', 'dark', {background:'#050B13',surface:'#0B1723',raised:'#142638',text:'#F3FAFF',secondary:'#B8CFDF',accent:'#FCEE09',onAccent:'#090F15',border:'#344F64',soft:'#102C3C',error:'#FF7886',highlight:'#4FEAFF'}),
   apricot: palette('Apricot', 'light', {background:'#FFF2E7',surface:'#F6E2D2',raised:'#FFD3B4',text:'#172E2F',secondary:'#404D49',accent:'#863D21',onAccent:'#FFF6E9',border:'#D7B8A2',soft:'#F7D6BE',error:'#A32B34',highlight:'#275E5B'}),
   dusk: palette('Afterglow', 'dark', {background:'#1A1424',surface:'#292038',raised:'#392D49',text:'#F8F0FF',secondary:'#C7B6D4',accent:'#E8ADFF',onAccent:'#301437',border:'#554462',soft:'#422A4E',error:'#FFAAA4',highlight:'#FFBB93'}),
   pine: palette('Evergreen', 'dark', {background:'#101E19',surface:'#1A2B23',raised:'#293C31',text:'#F2F3E5',secondary:'#B6C6B8',accent:'#B4DE99',onAccent:'#172818',border:'#3B5143',soft:'#2E4434',error:'#FFB1A3',highlight:'#F1CB92'}),

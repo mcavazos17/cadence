@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Share, StyleSheet, View } from 'react-native';
+import { ScrollView } from './DockScroll';
 import { ActionButton, IconButton, Label, Notice, Title } from './components';
 import { SpokenArtwork } from './SpokenArtwork';
 

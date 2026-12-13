@@ -33,6 +33,28 @@ async function enrolled(fixture = setup()) {
   return fixture;
 }
 
+test('Intelligence requires a supported session, uses authenticated POST and detects a stale import revision', async () => {
+  const legacy = await enrolled();
+  await assert.rejects(legacy.client.intelligence.search('artist'), { code: 'incompatible' });
+  assert.equal(legacy.calls.filter(c => c.url.includes('/intelligence/')).length, 0);
+  const f = await enrolled(setup(async (url, init) => {
+    if (url.endsWith('/capabilities')) return json({ ...capability, capabilities: ['device-sessions', 'cadence-intelligence'] });
+    if (url.endsWith('/sessions/enroll')) return json(token());
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer fixture-access');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.method, 'POST');
+    if (url.endsWith('/intelligence/search')) {
+      assert.deepEqual(JSON.parse(String(init.body)), { query: 'artist' });
+      return json({ queries: ['Artist Title'], model: 'gpt-6-luna' });
+    }
+    assert.ok(url.endsWith('/intelligence/reviews/abcdefghijklmnopqrstuv'));
+    assert.deepEqual(JSON.parse(String(init.body)), { revision: 2 });
+    return json({ errorCode: 'recording_review_changed' }, 409);
+  }));
+  assert.deepEqual((await f.client.intelligence.search(' artist ')).queries, ['Artist Title']);
+  await assert.rejects(f.client.intelligence.review('abcdefghijklmnopqrstuv', 2), { code: 'review_conflict' });
+});
+
 test('concurrent track metadata readers share one protected GET and later reads check the server again', async () => {
   const f = await enrolled();
   const path = '/tracks/11111111-1111-4111-8111-111111111111';

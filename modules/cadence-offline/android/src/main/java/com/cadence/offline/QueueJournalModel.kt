@@ -6,6 +6,58 @@ import java.net.URI
 
 /** Allowlist serialization: URLs, headers, tokens and display metadata never enter the journal. */
 internal object QueueJournalModel {
+  class ApprovedCapture(private val generation: Long, state: JSONObject) {
+    private val references = state.getJSONArray("items").toString()
+    fun matches(captureGeneration: Long, state: JSONObject): Boolean =
+      generation == captureGeneration && references == state.getJSONArray("items").toString()
+  }
+  fun envelope(scope: OfflineScope, state: JSONObject, reapproval: Boolean = false): JSONObject =
+    JSONObject().put("version", 1).put("scope", scopeJson(scope)).put("state", state).also {
+      if (reapproval && streamedMusic(state)) it.put("reapproval", true)
+    }
+  private fun streamedMusic(state: JSONObject): Boolean {
+    if (state.has("spoken")) return false
+    val items = state.getJSONArray("items")
+    return (0 until items.length()).all { index ->
+      val ref = items.getJSONObject(index)
+      ref.getString("kind") == "track" && ref.getString("mediaKind") == "music"
+    }
+  }
+  private fun document(read: () -> ByteArray?): JSONObject? {
+    val value = JSONObject(String(read() ?: return null, Charsets.UTF_8))
+    if (value.getInt("version") != 1) throw OfflineFailure("storage")
+    return value
+  }
+  /** Only the verified current owner can opt its existing journal into one fresh approval. */
+  fun prepareReapproval(scope: OfflineScope?, read: () -> ByteArray?, check: (OfflineScope) -> Unit,
+    write: (JSONObject) -> Unit): Boolean {
+    if (scope == null) return false
+    val value = document(read) ?: return false
+    check(scope)
+    if (parseScope(value.getJSONObject("scope")) != scope) return false
+    val state = validateState(value.getJSONObject("state"))
+    if (!streamedMusic(state)) return false
+    write(envelope(scope, state, reapproval = true))
+    return true
+  }
+  /** An unreadable journal stays available for retry. Only a verified foreign scope is discarded here. */
+  fun readScopedState(scope: OfflineScope?, read: () -> ByteArray?, check: (OfflineScope) -> Unit, discard: () -> Unit,
+    writeRebound: (JSONObject) -> Unit): JSONObject? {
+    if (scope == null) return null
+    val value = document(read) ?: return null
+    val previous = parseScope(value.getJSONObject("scope"))
+    check(scope)
+    if (previous == scope) return validateState(value.getJSONObject("state"))
+    if (value.opt("reapproval") == true && previous.copy(sessionId = scope.sessionId) == scope) {
+      val state = validateState(value.getJSONObject("state"))
+      if (streamedMusic(state)) {
+        writeRebound(envelope(scope, state))
+        return state
+      }
+    }
+    discard()
+    return null
+  }
   private val uuid = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
   private val download = Regex("^[0-9a-f]{64}$")
   private fun id(value: String): String = value.takeIf(uuid::matches) ?: throw OfflineFailure("invalid_source")

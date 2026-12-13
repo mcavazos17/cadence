@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { Image, StyleSheet, Switch, View } from 'react-native';
 import { useAppearancePreference } from './AppearancePreferences';
 import { Label, Notice } from './components';
 import { Icon } from './Icons';
@@ -9,21 +9,22 @@ import { palettes, themeChoices, type ThemePreference } from './palettes';
 import { useCadenceTheme } from './theme';
 
 export function ThemePicker({ preference, onChange }: { preference: ThemePreference; onChange: (value: ThemePreference) => void }) {
-  const { colors, appearance, material } = useCadenceTheme();
+  const { colors, appearance, material, solidSurfaces } = useCadenceTheme();
   const { reduceMotion, setReduceMotion } = useAppearancePreference();
   const [writeError, setWriteError] = useState(false);
   const current = preference === 'system' ? palettes[appearance] : palettes[preference];
   return <View style={styles.panel}>
     <MotionScene destination={preference} variant="artwork" style={[styles.sample, material.panel]}>
-      <View style={styles.sampleArt} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {preference==='cyberpunk' && !solidSurfaces ? <Image accessible={false} fadeDuration={0} source={require('../../assets/cyber-city.jpg')}
+        style={styles.city} /> : <View style={styles.sampleArt} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <View style={[styles.sleeve, styles.backSleeve, {backgroundColor:current.colors.soft, borderColor:current.colors.highlight}]} />
         <View style={[styles.sleeve, styles.frontSleeve, {backgroundColor:current.colors.raised, borderColor:current.colors.secondary}]}>
           <View style={styles.bars}>{[12,23,37,21,32,45,27,13,21].map((height,index) =>
             <View key={index} style={[styles.bar, { height, backgroundColor:index < 5 ? current.colors.accent : current.colors.highlight }]} />)}</View>
         </View>
-      </View>
+      </View>}
       <View style={styles.sampleCopy}><Label tone="secondary" style={styles.detail}>Current theme</Label>
-        <Label style={[styles.sampleTitle, {color:current.colors.text}]}>{preference === 'system' ? 'Follow device' : current.name}</Label></View>
+        <Label style={[styles.sampleTitle, {color:preference==='cyberpunk' ? colors.accent : current.colors.text}]}>{preference === 'system' ? 'Follow device' : current.name}</Label></View>
     </MotionScene>
     <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" style={styles.grid}>
       {themeChoices.map(id => {
@@ -56,6 +57,7 @@ export function ThemePicker({ preference, onChange }: { preference: ThemePrefere
 const styles = StyleSheet.create({
   sample:{minHeight:128,borderRadius:15,borderWidth:1,overflow:'hidden',padding:16,justifyContent:'flex-end'},
   sampleArt:{position:'absolute',right:0,top:0,bottom:0,width:130},
+  city:{position:'absolute',right:0,top:0,width:172,height:129,opacity:.72},
   sleeve:{position:'absolute',width:106,height:106,borderWidth:1,borderRadius:12,alignItems:'center',justifyContent:'center'},
   backSleeve:{right:22,top:-20,transform:[{rotate:'-21deg'}]},frontSleeve:{right:-9,top:17,transform:[{rotate:'13deg'}]},
   bars:{flexDirection:'row',gap:3,alignItems:'center'},bar:{width:4,borderRadius:3},

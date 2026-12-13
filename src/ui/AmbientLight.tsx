@@ -29,7 +29,9 @@ export const AmbientLight = memo(function AmbientLight() {
   }));
   if (!enabled) return null;
   const tint = appearance === 'dark' ? '32' : '20';
-  return <Animated.View pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, {
+  // The colors stay fixed during a drift. Let Android translate the painted
+  // layer instead of shading two screen-sized gradients on each display frame.
+  return <Animated.View renderToHardwareTextureAndroid={active} pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, {
     left: -dx, right: -dx, top: -dy, bottom: -dy,
     backgroundImage: `radial-gradient(ellipse 62% 40% at 67% 25%, ${colors.highlight}${tint} 0%, transparent 100%), radial-gradient(ellipse 55% 34% at 16% 81%, ${colors.soft}80 0%, transparent 100%)`,
   }, drift]} />;

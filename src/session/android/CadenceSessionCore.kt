@@ -114,6 +114,33 @@ internal class CadenceSessionCore(
     }
   }
 
+  /** Only an explicitly approved grant can replace this exact quarantined session. */
+  fun reapprove(expected: CadenceScope, replacement: CadenceAccess) = synchronized(lock) {
+    load()
+    val previousGeneration = generation.get()
+    checkScope(expected)
+    if (unavailable?.reason != "refresh_uncertain") throw CadenceSessionFailure("superseded")
+    val next = replacement.grant
+    if (next.sessionId == expected.sessionId || next.scope().copy(sessionId = expected.sessionId) != expected)
+      throw CadenceSessionFailure("identity_changed")
+    if (next.refreshExpiresMs <= now() || replacement.expiresMs <= now()) throw CadenceSessionFailure("invalid_response")
+
+    // A failed write must leave the old identity usable offline and its refresh quarantined.
+    // clear/install invalidate the generation immediately and serialize their own durable writes after this one.
+    try { store.write(CadenceStoredSession(next)) }
+    catch (_: Exception) { checkGeneration(previousGeneration); throw CadenceSessionFailure("storage") }
+    val nextGeneration = previousGeneration + 1
+    if (!generation.compareAndSet(previousGeneration, nextGeneration)) throw CadenceSessionFailure("superseded")
+    grant = next
+    access = replacement
+    issued.clear()
+    issued.add(hash(replacement.token))
+    unavailable = null
+    published = Published(next, issued.toSet(), nextGeneration)
+    offlineScope = Scoped(next.scope(), nextGeneration)
+    checkGeneration(nextGeneration)
+  }
+
   /** Invalidate leases immediately, even while a serialized refresh is waiting on HTTP. */
   fun clear(): CadenceAccess? {
     val expected = generation.incrementAndGet()
@@ -217,7 +244,7 @@ internal class CadenceSessionCore(
         next.grant.refreshExpiresMs <= now()) {
         throw CadenceSessionFailure("identity_changed", 401)
       }
-      persist(CadenceStoredSession(next.grant))
+      store.write(CadenceStoredSession(next.grant))
       checkGeneration(expected)
       grant = next.grant
       access = next
@@ -227,23 +254,24 @@ internal class CadenceSessionCore(
       next
     } catch (error: Exception) {
       // Keep the durable pending marker on transport/parse/commit ambiguity; never replay it.
-      if (generation.get() == expected) {
-        val retainedScope = offlineScope?.takeIf { it.generation == expected }?.value
-        val confirmedDenial = error is CadenceSessionFailure &&
-          error.reason in listOf("approval_required", "access_denied", "identity_changed")
-        if (confirmedDenial) {
-          offlineScope = null
-          persist(CadenceStoredSession(null))
-        }
-        grant = null
-        access = null
-        issued.clear()
-        published = null
-        val nextGeneration = generation.incrementAndGet()
-        offlineScope = if (!confirmedDenial && retainedScope != null) Scoped(retainedScope, nextGeneration) else null
-        unavailable = if (error is CadenceSessionFailure) error else CadenceSessionFailure("refresh_uncertain", 401)
+      checkGeneration(expected)
+      val retainedScope = offlineScope?.takeIf { it.generation == expected }?.value
+      val denial = (error as? CadenceSessionFailure)?.takeIf {
+        it.reason in listOf("approval_required", "access_denied", "identity_changed")
       }
-      throw if (error is CadenceSessionFailure) error else CadenceSessionFailure("refresh_uncertain", 401)
+      if (denial != null) {
+        offlineScope = null
+        persist(CadenceStoredSession(null))
+      }
+      grant = null
+      access = null
+      issued.clear()
+      published = null
+      val nextGeneration = expected + 1
+      if (!generation.compareAndSet(expected, nextGeneration)) throw CadenceSessionFailure("superseded", 401)
+      offlineScope = if (denial == null && retainedScope != null) Scoped(retainedScope, nextGeneration) else null
+      unavailable = denial ?: CadenceSessionFailure("refresh_uncertain", 401)
+      throw unavailable!!
     }
   }
 

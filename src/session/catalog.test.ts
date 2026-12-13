@@ -85,6 +85,34 @@ test('logout clear prevents a pending response from restoring account content', 
   assert.equal(pager.getSnapshot().loading, false);
 });
 
+test('returning to an album keeps its loaded rows and cursor through a slow revalidation', async () => {
+  let now = 1, reads = 0;
+  const pending = deferred<unknown>();
+  const pager = new CatalogPager(async path => {
+    reads++;
+    if (path.includes(two + '/tracks')) return page([]);
+    if (path.includes('cursor=next')) return page([track(two, now === 1 ? 'Old second' : 'New second')], 'third');
+    if (now > 30_000) return pending.promise;
+    return page([track()], 'next');
+  }, () => now);
+  const album = {kind: 'albumTracks' as const, id: one};
+  const other = {kind: 'albumTracks' as const, id: two};
+  await pager.select(album); await pager.loadMore(); await pager.select(other); await pager.select(album);
+  assert.equal(reads, 3);
+  assert.deepEqual(pager.getSnapshot().items.map(item => item.id), [one,two]);
+  assert.equal(pager.getSnapshot().nextCursor, 'third');
+  now = 30_002;
+  const refreshing = pager.select(album);
+  const titles = () => pager.getSnapshot().items.map(item => item.kind === 'track' ? item.title : undefined);
+  assert.equal(titles()[1], 'Old second');
+  assert.equal(pager.getSnapshot().loading, true);
+  pending.resolve(page([track(one, 'New first')], 'next')); await refreshing;
+  assert.deepEqual(titles(), ['New first', 'New second']);
+  assert.equal(reads, 5);
+  pager.clear(); await pager.select(other);
+  assert.equal(reads, 6);
+});
+
 test('artist and album navigation keeps typed metadata, filters and nullable terminal cursors', () => {
   const albums = parseCatalogPage(page([{ id: one, title: 'Album', artist: null, artistId: null, trackCount: 3, available: true }], null), { kind: 'albums' });
   assert.equal(albums.items[0]?.kind, 'album'); assert.equal(albums.nextCursor, undefined);
@@ -102,4 +130,25 @@ test('repeated cursor and malformed or duplicate metadata stop pagination', asyn
   assert.equal(pager.getSnapshot().items.length, 1);
   assert.throws(() => parseCatalogPage(page([track(), track()]), { kind: 'tracks', query: '' }), CatalogError);
   assert.throws(() => parseCatalogPage(page([{ ...track(), durationMs: -1 }]), { kind: 'tracks', query: '' }), CatalogError);
+});
+
+test('refreshing a shelf beyond the navigation cache keeps loaded rows and cursor during a failed request', async () => {
+  const pending = deferred<unknown>();
+  let received = 0;
+  const pager = new CatalogPager(async () => {
+    if (received === 13) return pending.promise;
+    const start = received++ * 100;
+    const tracks = Array.from({length:100}, (_, i) => track('00000000-0000-4000-8000-' + String(start+i+1).padStart(12,'0')));
+    return {items:tracks,total:1700,nextCursor:String(received)};
+  });
+  await pager.select({kind:'tracks',query:''});
+  for (let page = 1; page < 13; page++) await pager.loadMore();
+  const shelf = pager.getSnapshot();
+  assert.equal(shelf.items.length, 1300);
+  pager.invalidate(true);
+  const refresh = pager.refresh();
+  assert.equal(pager.getSnapshot().items, shelf.items);
+  pending.reject(Error('Disconnected')); await assert.rejects(refresh);
+  assert.equal(pager.getSnapshot().items, shelf.items);
+  assert.equal(pager.getSnapshot().nextCursor, shelf.nextCursor);
 });

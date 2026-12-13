@@ -1,3 +1,4 @@
+import { useDockClearance } from './DockScroll';
 import React, { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Animated, BackHandler, Easing, Image, PanResponder, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -50,6 +51,7 @@ export function BookCoverRoute({ source, actions, onClose, animateBackdrop = tru
 }) {
   const { colors, reducedMotion } = useCadenceTheme();
   const insets = useSafeAreaInsets();
+  const clearance = useDockClearance();
   const { width } = useWindowDimensions();
   const target = useRef<ComponentRef<typeof View>>(null);
   const root = useRef<ComponentRef<typeof View>>(null);
@@ -154,7 +156,7 @@ export function BookCoverRoute({ source, actions, onClose, animateBackdrop = tru
   const jacketHeight = path?.detail.height ?? jacketWidth * 1.04;
   return <View ref={root} collapsable={false} accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.route]} {...edge.panHandlers}>
     <Animated.View style={[StyleSheet.absoluteFill, {opacity:fade, backgroundColor:colors.background}]}><MidnightBackdrop animate={animateBackdrop} /></Animated.View>
-    <Animated.View style={[styles.page, {paddingTop:insets.top, paddingBottom:insets.bottom, paddingLeft:insets.left, paddingRight:insets.right, opacity:fade},
+    <Animated.View style={[styles.page, {paddingTop:insets.top, paddingBottom:clearance ? 0 : insets.bottom, paddingLeft:insets.left, paddingRight:insets.right, opacity:fade},
       path && {transform:[{translateX:interpolate(Math.min(88, width * .22), 0)}]}]}>
       <SpokenBrowser kind="books" actions={actions} spotlight={{item:source.item, uri:jacket, anchor:target, hideJacket:!!path, onBack:goBack}} />
     </Animated.View>

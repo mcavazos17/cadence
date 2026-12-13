@@ -9,7 +9,7 @@ test('protected artwork waits for the completed Expo write before exposing a fil
   const directories = new Set<string>();
   const evict = () => { directories.clear(); storage.clear(); };
   let afterWrite: (() => void) | undefined;
-  let writes = 0, requests = 0;
+  let writes = 0, requests = 0, listings = 0;
   let finishWrite!: () => void;
   let writing!: () => void;
   const started = new Promise<void>(resolve => { writing = resolve; });
@@ -21,11 +21,13 @@ test('protected artwork waits for the completed Expo write before exposing a fil
   class Directory extends Entry {
     get exists() { return directories.has(this.uri); }
     create() { directories.add(this.uri); }
-    list() { return []; }
+    list() { listings++; return []; }
   }
   class File extends Entry {
     get exists() { return storage.has(this.uri); }
     get modificationTime() { return Date.now(); }
+    info() { return { size: storage.get(this.uri)?.length ?? 0, modificationTime: this.modificationTime }; }
+    textSync() { return storage.get(this.uri); }
     writeSync(value: string | Uint8Array) { storage.set(this.uri, value); }
     async write(value: Uint8Array) {
       ++writes; writing(); await writeAllowed;
@@ -43,7 +45,11 @@ test('protected artwork waits for the completed Expo write before exposing a fil
   }
   const credit = { label: 'Original photographer', license: 'CC BY 2.0', url: 'https://commons.wikimedia.org/wiki/File:Photo.jpg' };
   const image = Uint8Array.of(255,216,255,224);
-  const session = { listeningIdentity: { origin: 'https://localhost', serverId: 's', libraryId: 'l', principalId: 'p', deviceSessionId: 'd' }, artwork: async () => { ++requests; return { bytes: image, credit }; } };
+  const noCover = 'fded2c09-0ae9-4d9d-9214-3b4a0cbcb5db';
+  const session = { listeningIdentity: { origin: 'https://localhost', serverId: 's', libraryId: 'l', principalId: 'p', deviceSessionId: 'd' }, artwork: async (_kind: string, id: string) => {
+    if (id === noCover) return null;
+    ++requests; return { bytes: image, credit };
+  } };
   const imports: Record<string,unknown> = { 'expo-file-system': { File, Directory, Paths: { cache: 'file:///cache' } }, '../session/native': { session }, './retry': { firstArtworkRetryMs: 20000 }, './credit': {} };
   const module = { exports: {} as typeof import('./cache') };
   const script = ts.transpileModule(readFileSync(new URL('./cache.ts',import.meta.url),'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -58,6 +64,13 @@ test('protected artwork waits for the completed Expo write before exposing a fil
   finishWrite();
   const ready = (await uri)!;
   assert.equal(storage.get(ready),image);
+  const cold = { exports: {} as typeof import('./cache') };
+  runInNewContext(script, { module: cold, exports: cold.exports, require: (id: string) => imports[id] });
+  assert.equal(await cold.exports.fetchArtwork(scope, 'albums', id, 640), ready);
+  assert.equal(listings, 0, 'a cold process hits the saved cover without scanning the directory');
+  assert.equal(await cold.exports.fetchArtwork(scope, 'tracks', noCover, 128), undefined);
+  assert.equal(listings, 0, 'mounting a row without cover art does not index the cache');
+  assert.equal(requests, 1);
   assert.deepEqual(JSON.parse(decodeURIComponent(String(storage.get(ready+'.json')))),credit);
   assert.equal(await api.fetchArtwork(scope,'albums',id,640),ready);
   assert.equal(await api.fetchArtwork(scope,'albums',id,320,true),ready,'a car request reuses the phone jacket at its retained size');

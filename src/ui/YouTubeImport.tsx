@@ -434,7 +434,7 @@ export function YouTubeImport({ videoId, dismiss, refresh, onPlayImported, onVie
                             </Text>
                           )}
                           <Button
-                            label="Request this song"
+                            label="Request catalog recording"
                             disabled={isBusy || !chosen}
                             onPress={() => void request()}
                           />
@@ -516,7 +516,7 @@ export function YouTubeImport({ videoId, dismiss, refresh, onPlayImported, onVie
                 </>
               ) : stage === 'details' ? (
                 <Button
-                  label={action === 'import' ? 'Importing audio…' : 'Save and import'}
+                  label={action === 'import' ? 'Importing audio…' : 'Import this YouTube audio'}
                   primary
                   busy={isBusy}
                   onPress={() => void save()}

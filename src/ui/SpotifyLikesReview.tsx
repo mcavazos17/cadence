@@ -1,16 +1,16 @@
+import { RecordingComparison } from './CadenceIntelligence';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
-  FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
   type ViewStyle,
 } from 'react-native';
+import { FlatList, ScrollView, useDockClearance } from './DockScroll';
 import { youtubeWatchUrl } from '../music-requests/youtube';
 import type {
   RecordingReview,
@@ -99,6 +99,7 @@ export function SpotifyLikesReview({
 }: Props) {
   const { colors } = useCadenceTheme();
   const { width, height, fontScale } = useWindowDimensions();
+  const dockClearance = useDockClearance();
   const [sort, setSort] = useState<HistoryReviewOrder['sort']>(
     rediscovery ? 'plays' : 'rank',
   );
@@ -374,7 +375,7 @@ export function SpotifyLikesReview({
       row.status === 'failed' ||
       row.status === 'declined';
     const actionable = row.status === 'pending' || row.status === 'failed';
-    const compactFooter = height < 460 || fontScale > 1.7;
+    const compactFooter = dockClearance > 0 || height < 460 || fontScale > 1.7;
     const controls = (
       <View style={[styles.footer, { borderTopColor: colors.border }]}>
         {!!error && (
@@ -565,6 +566,15 @@ export function SpotifyLikesReview({
               )}
             </View>
           </View>
+          {api.intelligence && detailReady && actionable && !busy && row.candidate && (
+            <RecordingComparison
+              key={JSON.stringify([row.id, row.revision, row.candidate.videoId])}
+              api={api.intelligence}
+              kind="review"
+              id={row.id}
+              revision={row.revision}
+            />
+          )}
           {compactFooter && controls}
         </ScrollView>
         {!compactFooter && controls}

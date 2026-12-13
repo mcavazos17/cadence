@@ -1,5 +1,6 @@
 import React, { useRef, useState, useSyncExternalStore } from 'react';
-import { FlatList, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Image, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList, ScrollView } from './DockScroll';
 import type { SpokenEntry } from '../session/spoken';
 import { ActionButton, IconButton, Label, Notice, Title } from './components';
 import { Icon } from './Icons';
@@ -43,7 +44,7 @@ function ShowShelf({ title, state, onOpen, onRetry, onMore, onHelp, onDownloads 
     {state.items.length > 0 ? <FlatList horizontal data={state.items} keyExtractor={item => item.id} showsHorizontalScrollIndicator={false}
       initialNumToRender={5} maxToRenderPerBatch={5} windowSize={3} contentContainerStyle={styles.shelf}
       renderItem={({ item }) => <Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={() => onOpen(item)} style={({ pressed }) => [styles.show, { opacity: pressed ? .7 : 1 }]}>
-        <SpokenArtwork title={item.title} size={140} artworkRef={item.artworkRef} /><Label style={styles.showTitle} numberOfLines={3}>{item.title}</Label>{item.author || item.description ? <Label tone="secondary" style={styles.small} numberOfLines={2}>{item.author || item.description}</Label> : null}
+        <SpokenArtwork title={item.title} size={148} artworkRef={item.artworkRef} /><Label style={styles.showTitle} numberOfLines={3}>{item.title}</Label>{item.author || item.description ? <Label tone="secondary" style={styles.small} numberOfLines={2}>{item.author || item.description}</Label> : null}
       </Pressable>} /> : null}
     {state.next && onMore ? <ActionButton secondary label="Load more imported shows" busy={state.loading} onPress={onMore} /> : null}
   </View>;
@@ -53,6 +54,14 @@ export function PodcastLanding({ data, directory, capabilities, onOpen, onEpisod
   const state = useSyncExternalStore(data.subscribe, data.getSnapshot);
   const rss = capabilities.includes('podcast-rss'), imported = capabilities.includes('spoken-collections');
   const canSubscribe = rss && capabilities.includes('feed-subscriptions');
+  const [pulling, setPulling] = useState(false);
+  const pullPending = useRef(false);
+  async function refreshLibrary() {
+    if (!active || pullPending.current) return;
+    pullPending.current = true; setPulling(true);
+    try { await Promise.all([data.refreshFeeds(), data.refreshShows()]); }
+    finally { pullPending.current = false; setPulling(false); }
+  }
   const waitingForFeeds = !state.feeds.loaded && !state.feeds.error;
   const waitingForEpisodes = !state.recent.items.length && (waitingForFeeds || state.recent.loading);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null), restored = useRef(false), checking = useRef(false);
@@ -99,7 +108,8 @@ export function PodcastLanding({ data, directory, capabilities, onOpen, onEpisod
     </View> : null}
     <View style={directoryOpen ? styles.inactivePane : styles.pane} pointerEvents={directoryOpen ? 'none' : 'auto'}
       accessibilityElementsHidden={directoryOpen} importantForAccessibility={directoryOpen ? 'no-hide-descendants' : 'auto'}>
-    <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}
+    <ScrollView ref={scroll} refreshControl={rss || imported ? <RefreshControl refreshing={pulling} onRefresh={refreshLibrary} colors={[colors.accent]} tintColor={colors.accent} /> : undefined}
+      keyboardShouldPersistTaps="handled" contentContainerStyle={styles.page}
       onScroll={event => { data.scrollOffset = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={100}
       onContentSizeChange={() => { if (!restored.current) { restored.current = true; scroll.current?.scrollTo({ y: data.scrollOffset, animated: false }); } }}>
       {!directoryOpen ? notices : null}
@@ -163,12 +173,12 @@ const styles = StyleSheet.create({
   pane: { flex: 1 }, inactivePane: { ...StyleSheet.absoluteFill, opacity: 0 },
   episodeMain: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 },
   discoverShow: { width: 104, gap: 6 }, discoverCover: { width: 104, height: 104, borderRadius: 10 }, shelfName: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
-  page: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 32, gap: 16 }, heading: { flexDirection: 'row', alignItems: 'center', gap: 8 }, title: { fontSize: 27, lineHeight: 34, flex: 1 },
+  page: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 16 }, heading: { flexDirection: 'row', alignItems: 'center', gap: 8 }, title: { fontSize: 27, lineHeight: 34, flex: 1 },
   jumps: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 18, borderBottomWidth: StyleSheet.hairlineWidth }, jump: { minHeight: 48, justifyContent: 'center', borderBottomWidth: 2 }, addLink: { minHeight: 48, justifyContent: 'center', marginLeft: 'auto' }, addSection: { padding: 18, gap: 10 }, selected: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  copy: { flex: 1, minWidth: 0, gap: 3 }, section: { gap: 12 }, sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, sectionTitle: { fontSize: 21, lineHeight: 28, flexShrink: 1 }, shelfHeading: { flex: 1, fontSize: 21, lineHeight: 28 },
+  copy: { flex: 1, minWidth: 0, gap: 3 }, section: { gap: 12 }, sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, sectionTitle: { fontSize: 22, lineHeight: 30, letterSpacing:-.38, fontWeight:'700', flexShrink: 1 }, shelfHeading: { flex: 1, fontSize: 22, lineHeight: 30, letterSpacing:-.38, fontWeight:'700' },
   featured: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12 }, featuredCover: { width: 64, height: 64, borderRadius: 6 },
-  shelf: { gap: 16, paddingBottom: 4 }, show: { width: 140, gap: 8 }, showTitle: { fontSize: 16, lineHeight: 23, fontWeight: '600' }, small: { fontSize: 13, lineHeight: 20 },
-  skeletonShelf: { flexDirection: 'row', overflow: 'hidden' }, skeletonCover: { width: 140, height: 140, borderRadius: 10 },
+  shelf: { gap: 16, paddingBottom: 4 }, show: { width: 148, gap: 8 }, showTitle: { fontSize: 16, lineHeight: 23, fontWeight: '600' }, small: { fontSize: 13, lineHeight: 20 },
+  skeletonShelf: { flexDirection: 'row', overflow: 'hidden' }, skeletonCover: { width: 148, height: 148, borderRadius: 16 },
   skeletonThumb: { width: 56, height: 56, borderRadius: 6 }, titleSlot: { height: 23, justifyContent: 'center' }, subtitleSlot: { height: 20, justifyContent: 'center' },
   skeletonShowTitle: { width: 96, height: 13 }, skeletonPublisher: { width: 72, height: 10 }, skeletonEpisodeTitle: { width: '62%', height: 13 }, skeletonDate: { width: 42, height: 9 },
   library: { gap: 24 }, episode: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingVertical: 8, minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth },

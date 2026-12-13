@@ -29,6 +29,7 @@ function parse(value: unknown): PlaybackPreferences | undefined {
 /** Single durable writer; scope checks prevent an old read/write from applying to
  * a replacement listener. Explicit clear is serialized after pending writes. */
 export class PlaybackPreferenceStore {
+  private cached?: { scope: string; value: PlaybackPreferences };
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly scope: () => ListeningScope | undefined | Promise<ListeningScope | undefined>, private readonly store: PreferenceStore) {}
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -37,12 +38,18 @@ export class PlaybackPreferenceStore {
   private async capture() { return identity(await this.scope()); }
   private async check(captured: string | undefined) { if (captured !== await this.capture()) throw new PlaybackPreferenceError(); }
   private async read(captured: string): Promise<PlaybackPreferences> {
-    const raw = await this.store.read(); await this.check(captured);
-    if (!raw || raw.length > 16384) return DEFAULT_PREFERENCES;
-    try {
-      const value = JSON.parse(raw) as { version?: number; scope?: string; preferences?: unknown };
-      return value.version === 1 && value.scope === captured ? parse(value.preferences) ?? DEFAULT_PREFERENCES : DEFAULT_PREFERENCES;
-    } catch { return DEFAULT_PREFERENCES; }
+    if (this.cached?.scope === captured) return this.cached.value;
+    const raw = await this.store.read();
+    await this.check(captured);
+    let preferences = DEFAULT_PREFERENCES;
+    if (raw && raw.length <= 16384) {
+      try {
+        const value = JSON.parse(raw) as { version?: number; scope?: string; preferences?: unknown };
+        if (value.version === 1 && value.scope === captured) preferences = parse(value.preferences) ?? DEFAULT_PREFERENCES;
+      } catch { /* Use defaults for unreadable stored preferences. */ }
+    }
+    this.cached = { scope: captured, value: Object.freeze(preferences) };
+    return this.cached.value;
   }
   load(): Promise<PlaybackPreferences> {
     const captured = this.capture(); void captured.catch(() => undefined);
@@ -55,9 +62,17 @@ export class PlaybackPreferenceStore {
       await this.check(captured); if (!captured) throw new PlaybackPreferenceError();
       const next = parse({ ...await this.read(captured), ...patch }); if (!next) throw new PlaybackPreferenceError();
       await this.check(captured);
+      this.cached = undefined;
       await this.store.write(JSON.stringify({ version: 1, scope: captured, preferences: next }));
-      await this.check(captured); return next;
+      await this.check(captured);
+      this.cached = { scope: captured, value: Object.freeze(next) };
+      return this.cached.value;
     }).catch(() => { throw new PlaybackPreferenceError(); });
   }
-  clear(): Promise<void> { return this.enqueue(() => this.store.clear()); }
+  clear(): Promise<void> {
+    return this.enqueue(() => {
+      this.cached = undefined;
+      return this.store.clear();
+    });
+  }
 }

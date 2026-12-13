@@ -140,10 +140,74 @@ class CadenceSessionCoreTest {
     val core = CadenceSessionCore(store, { token("access-b", "refresh-b") }, { start })
     core.install(grant(), token())
     store.failWrite = store.writes.size + 1
-    assertEquals("storage", failure { core.access("access-a") }.reason)
+    assertEquals("refresh_uncertain", failure { core.access("access-a") }.reason)
+    assertEquals(grant().scope(), core.currentScope())
     assertTrue(store.value!!.rotationPending)
     val restarted = CadenceSessionCore(store, { fail("Must not replay"); token() }, { start })
     assertEquals("refresh_uncertain", failure { restarted.access() }.reason)
+  }
+
+  @Test fun malformedResponseAndFailedReapprovalRemainQuarantinedUntilExplicitReplacement() {
+    val store = Store()
+    var requests = 0
+    val core = CadenceSessionCore(store, { requests++; throw CadenceSessionFailure("invalid_response") }, { start })
+    val old = grant().scope()
+    val replacement = token("approved-access").copy(grant = grant("approved-refresh", "approved-session"))
+    core.install(grant(), token())
+    assertEquals("superseded", failure { core.reapprove(old, replacement) }.reason)
+    assertEquals("refresh_uncertain", failure { core.access("access-a") }.reason)
+    assertEquals("identity_changed", failure { core.reapprove(old, replacement.copy(grant = replacement.grant.copy(libraryId = "other"))) }.reason)
+    assertEquals("identity_changed", failure { core.reapprove(old, token()) }.reason)
+    assertEquals("superseded", failure { core.reapprove(old.copy(sessionId = "other"), replacement) }.reason)
+    store.failWrite = store.writes.size
+    assertEquals("storage", failure { core.reapprove(old, replacement) }.reason)
+    core.checkScope(old)
+    assertEquals("refresh_uncertain", failure { core.access() }.reason)
+    assertTrue(store.value!!.rotationPending)
+    assertEquals(1, requests)
+    store.failWrite = -1
+    core.reapprove(old, replacement)
+    assertEquals(replacement, core.access())
+    assertEquals(replacement.grant.scope(), core.currentScope())
+    assertEquals(replacement.grant, store.value!!.grant)
+    assertEquals("superseded", failure { core.reapprove(old, replacement) }.reason)
+    failure { core.checkScope(old) }
+    failure { core.bind(old.origin, "access-a") }
+    assertEquals(1, requests)
+  }
+
+  @Test fun clearDuringReapprovalWinsAndAnOlderApprovalCannotReplaceANewerAccount() {
+    val durable = Store().apply { value = CadenceStoredSession(grant(), true) }
+    val writing = CountDownLatch(1)
+    val releaseWrite = CountDownLatch(1)
+    val clearing = CountDownLatch(1)
+    val approved = token("approved").copy(grant = grant("new-refresh", "new-session"))
+    val store = object : CadenceSessionStore {
+      override fun read() = durable.read()
+      override fun write(value: CadenceStoredSession) {
+        if (value.grant == approved.grant) { writing.countDown(); check(releaseWrite.await(3, TimeUnit.SECONDS)) }
+        durable.write(value)
+      }
+    }
+    val core = CadenceSessionCore(store, { error("Unexpected rotation") }, { start }, { clearing.countDown() })
+    val old = grant().scope()
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      val approval = pool.submit<CadenceSessionFailure> { failure { core.reapprove(old, approved) } }
+      assertTrue(writing.await(3, TimeUnit.SECONDS))
+      val clear = pool.submit { core.clear() }
+      assertTrue(clearing.await(3, TimeUnit.SECONDS))
+      releaseWrite.countDown()
+      assertEquals("superseded", approval.get(3, TimeUnit.SECONDS).reason)
+      clear.get(3, TimeUnit.SECONDS)
+      assertNull(durable.value!!.grant)
+      assertNull(core.currentScope())
+      val other = grant("other-refresh", "other-session").copy(principalId = "other-account")
+      core.install(other)
+      assertEquals("superseded", failure { core.reapprove(old, approved) }.reason)
+      assertEquals(other, durable.value!!.grant)
+      assertEquals(other.scope(), core.currentScope())
+    } finally { releaseWrite.countDown(); pool.shutdownNow() }
   }
 
   @Test fun changedIdentityAndRevocationInvalidateLeasesWithoutFallback() {

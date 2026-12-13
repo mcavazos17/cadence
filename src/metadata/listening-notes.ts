@@ -1,6 +1,7 @@
+import type { Enrichment } from './shared-profiles';
 import { plain, publicUrl, type JsonFetch } from './provider';
 
-export interface ListeningNotes {
+export interface ListeningNotes extends Enrichment {
   source: string;
   url: string;
   facts: string[];

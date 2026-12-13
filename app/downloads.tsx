@@ -1,11 +1,13 @@
 import { useCallback, useState } from 'react';
-import { AppState, FlatList, StyleSheet, Switch, View } from 'react-native';
+import { AppState, StyleSheet, Switch, View } from 'react-native';
+import { FlatList } from '../src/ui/DockScroll';
 import { SheetConfirmation } from '../src/ui/SheetConfirmation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { uuid } from 'expo';
 import { downloads } from '../src/offline/native';
 import { DownloadMonitor } from '../src/offline/monitor';
+import { MediaRowsSkeleton } from '../src/ui/LoadingSkeleton';
 import { DownloadError, downloadMessage, emptyDownloads, formatBytes, type DownloadItem } from '../src/offline/model';
 import { playback, usePlayback } from '../src/playback';
 import { PlaybackCommandError } from '../src/playback/controller';
@@ -22,13 +24,14 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
   const { colors, material } = useCadenceTheme();
   const playing = usePlayback('browse');
   const [snapshot, setSnapshot] = useState(emptyDownloads);
+  const [checked, setChecked] = useState(false);
   const [error, setError] = useState<string>();
   const [readError, setReadError] = useState<string>();
   const [manage, setManage] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [monitor] = useState(() => new DownloadMonitor(downloads.snapshot,
-    value => { setSnapshot(value); setReadError(undefined); },
+    value => { setSnapshot(value); setChecked(true); setReadError(undefined); },
     failure => setReadError(failure instanceof DownloadError ? failure.message : 'Downloads could not be loaded.')));
   useFocusEffect(useCallback(() => {
     const listener = AppState.addEventListener('change', state => monitor.setVisible(state === 'active'));
@@ -38,10 +41,10 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
       monitor.setVisible(false);
     };
   }, [monitor]));
-  async function act(operation: () => Promise<unknown>) {
+  async function act(operation: () => Promise<typeof emptyDownloads | void>) {
     if (busy) return;
     setBusy(true); setError(undefined);
-    try { await operation(); await monitor.refresh(); }
+    try { const updated = await operation(); if (updated) monitor.acceptMutation(updated); }
     catch (failure) { setError(failure instanceof DownloadError || failure instanceof PlaybackCommandError ? failure.message : 'This action could not be completed.'); }
     finally { setBusy(false); }
   }
@@ -49,7 +52,7 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
   const message = error ?? readError;
   const header = <View style={styles.header}>
     <View style={styles.switchRow}><IconButton name="back" label="Back" onPress={onBack} /><Title>Downloads</Title></View>
-    {!snapshot.available ? <Notice message="Downloads are available in the updated Android app." /> : <>
+    {!checked ? readError ? null : <MediaRowsSkeleton label="Loading downloads" /> : !snapshot.available ? <Notice message="Downloads are available in the updated Android app." /> : <>
       <View style={[styles.card, material.panel]}>
         <View style={styles.switchRow}><Icon name="download" color={colors.accent} /><Label style={styles.bold}>Offline content</Label></View>
         <Label>{formatBytes(snapshot.usedBytes)} of {formatBytes(snapshot.limitBytes)} used</Label>
@@ -95,7 +98,7 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
           : item.state === 'error' || item.state === 'waiting' ? <ActionButton label="Retry" disabled={busy} onPress={() => { void act(() => downloads.retry(item.id)); }} /> : null}
         <ActionButton label="Remove" secondary disabled={busy} onPress={() => { void act(async () => {
           if (current?.id === item.trackId) await playback.stop();
-          await downloads.remove(item.id);
+          return downloads.remove(item.id);
         }); }} />
       </View>
     </View>;
@@ -103,11 +106,11 @@ export function DownloadsScreen({ onBack, embedded }: {onBack: () => void; embed
   return <SafeAreaView style={[styles.screen, material.backdrop]} edges={embedded ? [] : ['top', 'bottom', 'left', 'right']}>
     <FlatList data={snapshot.items} keyExtractor={item => item.id} ListHeaderComponent={header}
       contentContainerStyle={styles.list} renderItem={({ item }) => row(item)}
-      ListEmptyComponent={snapshot.available ? <Label tone="secondary">Choose Download from a track in your library. Queued downloads resume when the connection and storage allow.</Label> : undefined} />
+      ListEmptyComponent={checked && snapshot.available && !readError ? <Label tone="secondary">Choose Download from a track in your library. Queued downloads resume when the connection and storage allow.</Label> : undefined} />
     <SheetConfirmation visible={confirmRemove} title="Remove all downloads?"
       message="This removes saved files from this device. Your server library stays intact." confirmLabel="Remove downloads"
       destructive onCancel={() => setConfirmRemove(false)}
-      onConfirm={() => { setConfirmRemove(false); void act(async () => { await playback.stop(); await downloads.clear(); }); }} />
+      onConfirm={() => { setConfirmRemove(false); void act(async () => { await playback.stop(); return downloads.clear(); }); }} />
   </SafeAreaView>;
 }
 

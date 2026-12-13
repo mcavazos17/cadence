@@ -40,7 +40,9 @@ function fixture(runEffects = false, getPlaybackBook: () => Promise<SpokenSelect
   () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`);
   const snapshot: PlaybackSnapshot = { queue: [], index: 0, positionSeconds: 0, durationSeconds: 0, status: 'idle' };
   const contexts: (NativeProgressContext | null)[] = [], retried: SpokenSelection[] = [];
-  const playback = { getSnapshot: () => snapshot, pause: async () => { snapshot.status = 'paused'; }, seek: async () => undefined };
+  const listeners = new Set<() => void>();
+  const playback = { getSnapshot: () => snapshot, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+    pause: async () => { snapshot.status = 'paused'; }, seek: async () => undefined };
   const slots: unknown[] = []; let index = 0;
   const hooks = {
     useState(initial: unknown) {
@@ -62,7 +64,11 @@ function fixture(runEffects = false, getPlaybackBook: () => Promise<SpokenSelect
     './selection': { resumeSpokenSelection }, './recovery': recovery, './offline-spoken': { OfflineSpokenError }, './position': { boundedPositionMs, MAX_POSITION_SECONDS, resumePositionMs },
     '../offline/queue-journal': { readQueueJournal: async () => undefined, setQueueSpokenContext: (value: NativeProgressContext | null) => { contexts.push(value); return true; } } };
   runInNewContext(compiled, { module, exports: module.exports, require: (name: string) => { assert.ok(name in imports, name); return imports[name]; } });
-  const render = () => { index = 0; return module.exports.useSpokenProgress(snapshot, true, async () => { throw Error('Offline action must not use remote playback'); }); };
+  const render = () => {
+    index = 0;
+    const hook = module.exports.useSpokenProgress(snapshot, true, async () => { throw Error('Offline action must not use remote playback'); });
+    return { ...hook, presentation: { ...hook.presentation, ...hook.presentation.atPosition?.(snapshot) } };
+  };
   return { journal, snapshot, contexts, render, retried, retry: async (selection: SpokenSelection) => { retried.push(selection); }, remote: (value: ProgressPoint) => { point = value; } };
 }
 test('actual progress hook resumes a fresh offline part and binds its true collection end', async () => {
@@ -96,6 +102,7 @@ test('cold restored single-file book exposes its embedded chapter, author and fu
   assert.equal(view.book?.completeBook, true);
   assert.equal(view.chapter?.title, 'Return');
   assert.equal(view.chapter?.endSeconds, 120);
+  assert.equal(view.atPosition?.({ ...f.snapshot, positionSeconds: 20 }).chapter?.title, 'Arrival');
   f.snapshot.queue = [{ ...selected.item, id: last, mediaKind: 'music' }];
   assert.equal(f.render().presentation.book, undefined);
 });

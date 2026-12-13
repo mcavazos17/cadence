@@ -5,11 +5,9 @@ function words(text: string): string[] {
 }
 
 // Optimal string alignment includes adjacent transpositions such as "Wset".
-function near(a: string, b: string): boolean {
-  if (a === b) return true;
-  const length = Math.max(a.length, b.length);
-  const limit = length >= 8 ? 2 : 1;
-  if (length < 3 || length > 64 || Math.abs(a.length - b.length) > limit) return false;
+export function boundedEditDistance(a: string, b: string, limit: number): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > limit) return Infinity;
   let last = Array.from({ length: b.length + 1 }, (_, i) => i), beforeLast = last;
   for (let i = 1; i <= a.length; i++) {
     const current = [i];
@@ -19,11 +17,17 @@ function near(a: string, b: string): boolean {
         current[j] = Math.min(current[j]!, beforeLast[j - 2]! + 1);
       }
     }
-    if (Math.min(...current) > limit) return false;
+    if (Math.min(...current) > limit) return Infinity;
     beforeLast = last;
     last = current;
   }
-  return last[b.length]! <= limit;
+  return last[b.length]!;
+}
+function near(a: string, b: string): boolean {
+  if (a === b) return true;
+  const length = Math.max(a.length, b.length);
+  const limit = length >= 8 ? 2 : 1;
+  return length >= 3 && length <= 64 && boundedEditDistance(a, b, limit) <= limit;
 }
 
 export function relevance(term: string, ...fields: (string | undefined)[]): number {

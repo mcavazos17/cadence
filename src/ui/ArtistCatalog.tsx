@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, BackHandler, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import { artistReleases, artistSongs, searchArtists } from '../metadata/native';
 import { songReleaseKey, type ArtistCandidate, type SongRelease } from '../metadata/provider';
 import { ActionButton, CollectionLink, Label, Notice, Title } from './components';
@@ -136,7 +137,7 @@ function CatalogList({ name, artist, actions, section, header, selection, onPick
         <View style={styles.detail}><Label>{item.title}</Label><Label tone="secondary">{item.detail}</Label></View></MotionPressable> :
       <CollectionLink icon="music" title={item.title}
       detail={item.detail} onPress={() => onPick(item)} />}
-    ListEmptyComponent={status === 'end' ? <Label tone="secondary">No matching {artist ? section.toLowerCase() : 'artists'} in {fromProvider.current ? 'your server catalog' : 'MusicBrainz'}.</Label> : undefined}
+    ListEmptyComponent={status === 'end' ? <Label tone="secondary">No matching {artist ? section.toLowerCase() : 'artists'} in the catalog.</Label> : undefined}
     ListFooterComponent={status === 'loading' ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading results" /> :
       status === 'failed' ? <View style={styles.header}>
         <Notice error message="Couldn’t load this discography." actionLabel="Retry" action={() => void load()} />

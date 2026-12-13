@@ -6,6 +6,26 @@ import { createMetadataTransport, publicBytes } from './transport';
 import { safeRaster } from './raster';
 const a = '11111111-1111-4111-8111-111111111111', b = '22222222-2222-4222-8222-222222222222';
 
+test('exact artist lookup presents aliases, founding place, members and dates with their relationship direction', async () => {
+  const calls: string[] = [];
+  const result = await loadProfile(async url => {
+    calls.push(url);
+    return { id: a, name: 'Atlas', type: 'Group', 'begin-area': { name: 'Port Alder' }, 'life-span': { begin: '2001' },
+      aliases: [{ name: 'Atlas' }, { name: 'Atlas Quartet' }, { name: 'Atlas Quartet' }], genres: [{ name: 'Ambient' }],
+      relations: [
+        { type: 'member of band', direction: 'backward', artist: { name: 'Reed' }, attributes: ['guitar'], begin: '2001' },
+        { type: 'member of band', direction: 'backward', artist: { name: 'Vale' }, begin: '2003', end: '2018' },
+        { type: 'member of band', direction: 'forward', artist: { name: 'The Assembly' } },
+      ] };
+  }, 'artist', a);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0]!).searchParams.get('inc'), 'url-rels artist-rels aliases genres');
+  assert.deepEqual(Object.fromEntries(result.artistDetails!.map(({ label, value }) => [label, value])), {
+    'Artist type': 'Group', Genres: 'Ambient', Origin: 'Port Alder', Formed: '2001', 'Also known as': 'Atlas Quartet',
+    Members: 'Reed — guitar, from 2001\nVale — 2003–2018', Groups: 'The Assembly',
+  });
+});
+
 test('name-only uniqueness is not sufficient; exact artist-credit release corroboration selects identity', async () => {
   const artists = { artists: [{ id:a, name:'Atlas' }, {id:b,name:'Atlas',disambiguation:'different band'}] };
   const get = async (url:string) => url.includes('/artist?') ? artists : { 'release-groups': [{id:b,title:'Blue', 'artist-credit':[{artist:{id:a}}]}] };
@@ -114,4 +134,20 @@ test('MusicBrainz throttling returns promptly and independent biography or artwo
   assert.deepEqual(await get('https://www.wikidata.org/w/api.php?x'),{ready:true});
   assert.equal(calls,2); assert.deepEqual(delays,[0]); now+=61000;
   await assert.rejects(get('https://musicbrainz.org/ws/2/release-group?y')); assert.equal(calls,3);
+});
+
+test('a short MusicBrainz busy response gets one shared, paced retry',async()=>{
+  let now=0,calls=0;
+  const waits:number[]=[];
+  const get=createMetadataTransport(async()=>{
+    if (++calls===2) return Response.json({count:1});
+    return new Response('',{status:503,headers:{'Retry-After':'1'}});
+  },()=>now,async ms=>{waits.push(ms);now+=ms;});
+  const addr='https://musicbrainz.org/ws/2/recording?q';
+  assert.deepEqual(await Promise.all([get(addr),get(addr)]),[{count:1},{count:1}]);
+  assert.deepEqual(waits,[0,1100]);
+  await assert.rejects(get(addr+'2'));
+  assert.equal(calls,4);
+  await assert.rejects(get(addr+'3'));
+  assert.equal(calls,4);
 });

@@ -66,3 +66,22 @@ test('a delayed native scope capture cannot adopt the account that replaced its 
   await assert.rejects(pending);
   assert.equal(await disk.read(), null);
 });
+
+test('successive queue starts reuse scoped preferences and clearing or switching scope reloads them', async () => {
+  const disk = memory();
+  let current = scope(), reads = 0;
+  const store = new PlaybackPreferenceStore(() => current, { ...disk, read: async () => { ++reads; return disk.read(); } });
+  for (let start = 0; start < 100; start++) assert.equal((await store.load()).spokenRate, 1);
+  assert.equal(reads, 1);
+  await store.update({spokenRate: 2});
+  assert.equal((await store.load()).spokenRate, 2);
+  assert.equal(reads, 1);
+  current = scope('second');
+  assert.equal((await store.load()).spokenRate, 1);
+  current = scope();
+  assert.equal((await store.load()).spokenRate, 2);
+  assert.equal(reads, 3);
+  await store.clear();
+  assert.equal((await store.load()).spokenRate, 1);
+  assert.equal(reads, 4);
+});

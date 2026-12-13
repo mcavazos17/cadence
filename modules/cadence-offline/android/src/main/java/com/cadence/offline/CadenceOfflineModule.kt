@@ -34,6 +34,11 @@ class CadenceOfflineModule : Module() {
       runBlocking(appContext.mainQueue.coroutineContext) { QueueJournal.get(appContext.reactContext!!).checkpointNow() }
       QueueJournal.get(appContext.reactContext!!).read()
     } } }
+    AsyncFunction("journalPrepareReapproval") Coroutine { -> withContext(Dispatchers.IO) { result {
+      val journal = QueueJournal.get(appContext.reactContext!!)
+      runBlocking(appContext.mainQueue.coroutineContext) { journal.checkpointNow() }
+      journal.prepareReapproval()
+    } } }
     AsyncFunction("journalClear") Coroutine { -> withContext(Dispatchers.IO) { result {
       QueueJournal.get(appContext.reactContext!!).clear(); null
     } } }

@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, FlatList, StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import { uuid } from 'expo';
 
 import { SelectedReleaseRequests, releaseKey, type BatchRelease, type ReleaseRequestActions } from '../music-requests/selected-releases';
@@ -46,13 +47,13 @@ function ReleaseReview({ releases, actions, onBack, onRequests }: Props) {
           <ActionButton secondary disabled={busy} label={`Retry ${release.album}`} icon="refresh"
             onPress={() => void batch.submit([releaseKey(release)])} /></View>
           : progress[phase] ? <Label tone={phase === 'accepted' ? 'accent' : 'secondary'} accessibilityLiveRegion="polite">{progress[phase]}</Label> : null}
-      </View>} />
-    {rows.length > 0 ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
+      </View>}
+      ListFooterComponent={rows.length > 0 ? <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>
       {accepted ? <Label tone="accent" accessibilityLiveRegion="polite">{accepted} of {rows.length} accepted</Label> : null}
       {busy || ready.length > 0 ? <ActionButton label={busy ? 'Requesting releases…' : ready.length === 1 ? 'Request 1 release' : `Request ${ready.length} releases`}
         icon="plus" busy={busy} onPress={() => void batch.submit(ready.map(r => releaseKey(r.release)))} /> : null}
       {onRequests && (accepted || rows.some(r => r.phase === 'failed')) ? <ActionButton secondary label="View requests" onPress={() => leave(onRequests)} /> : null}
-    </View> : null}
+    </View> : undefined} />
   </View>;
 }
 

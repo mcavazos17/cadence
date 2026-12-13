@@ -1,7 +1,8 @@
 import { uuid } from 'expo';
 import { fetch } from 'expo/fetch';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, FlatList, StyleSheet, TextInput, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList } from './DockScroll';
 import type { AudiobookRequestsClient, BookRelease, BookRequest } from '../audiobook-requests/client';
 import { searchBookEditions, type EditionResults } from '../audiobook-requests/search';
 import { createSpellingLookup } from '../discovery/spelling';

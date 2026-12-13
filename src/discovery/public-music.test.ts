@@ -51,3 +51,51 @@ test('private URL input stays local and a failed page or canceled response canno
   await assert.rejects(get({...qry,term:'https://private.invalid/private'}));assert.equal(n,0);
   await assert.rejects(get(qry));assert.equal((await get(qry)).items.length,1);assert.equal(n,2);
 });
+
+test('a full mixed result window continues through all three independent storefront windows',async()=>{
+  const requested:string[]=[];
+  const browse=createMusicBrowse(async raw=>{
+    const q=new URL(raw).searchParams;
+    requested.push(q.get('entity')!);
+    const row=q.get('entity')==='musicArtist'?artist:q.get('entity')==='album'?collection:track;
+    return payload(...Array.from({length:Number(q.get('limit'))},(_,i)=>({...row,trackId:i+1,artistId:i+1,collectionId:i+1})));
+  });
+  let page=await browse(qry);
+  while(page.next!=null && requested.length<12) page=await browse(qry,page.next,undefined,page);
+  assert.equal(page.next,undefined);
+  assert.deepEqual(requested.slice(-3),['musicArtist','album','song']);
+  assert.equal(page.items.length,200);
+  await assert.rejects(browse(qry,203));
+  await assert.rejects(browse({...qry,filter:'artist'},200));
+});
+
+test('a successful spelling hint does not discard later literal matches',async()=>{
+  const browse=createMusicBrowse(async raw=>{
+    const url=new URL(raw);
+    if(url.hostname==='api.deezer.com') return Response.json({data:[{title_short:'Heartless'}]});
+    if(url.searchParams.get('term')==='Heartless')return payload({...track,trackName:'Heartless',trackId:900});
+    return payload(...Array.from({length: Number(url.searchParams.get('limit'))===24?24:28},(_,i)=>({...track,trackId:i+1})));
+  });
+  const search={term:'Hertless',filter:'song' as const};
+  const first=await browse(search);
+  assert.equal(first.matchedTerm,'Heartless');
+  assert.equal(first.next,24);
+  const more=await browse(search,first.next,undefined,first);
+  assert.equal(more.items.at(-1)?.id,28);
+  assert.equal(more.next,undefined);
+});
+
+test('a catalog credit and song title together correct an artist plus title without substituting the evidence record',async()=>{
+  const literal='raidohead karna police';
+  const terms:string[]=[];
+  const browse=createMusicBrowse(async raw=>{
+    const url=new URL(raw);
+    if(url.hostname==='api.deezer.com') return Response.json({data:[{title:'Karma Police',artist:{name:'Radiohead'},id:999}]});
+    const q=url.searchParams.get('term')!;
+    terms.push(q);
+    return q===literal?payload():payload({...track,trackName:'Karma Police',artistName:'Radiohead',trackId:77});
+  });
+  const page=await browse({term:literal,filter:'song'});
+  assert.deepEqual(terms,[literal,'radiohead karma police']);
+  assert.deepEqual(page.items.map(row=>row.key),['song:77']);
+});

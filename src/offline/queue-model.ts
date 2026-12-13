@@ -57,34 +57,29 @@ export function parseJournal(raw: unknown): SavedQueue {
 /** Resolve all sources afresh, then restore paused. An interrupted restore never starts playback. */
 export async function restoreSavedQueue(saved: SavedQueue, controller: PlaybackController,
   resolve: (reference: QueueReference) => Promise<MediaQueueItem>, stillCurrent: () => boolean): Promise<boolean> {
-  const items: MediaQueueItem[] = [];
-  for (const reference of saved.items) {
-    const item = await resolve(reference);
-    // Legacy queue journals store the book identity separately from its track references.
-    items.push(saved.spoken?.entity.kind === 'books' ? { ...item, artworkRef: { kind: 'books', id: saved.spoken.entity.id } } : item);
-    if (!stillCurrent() || controller.getSnapshot().queue.length) return false;
+  const items = new Array<MediaQueueItem>(saved.items.length);
+  // Start with the current item. File verification has its own serial lane,
+  // while independent remote lookups can overlap without changing queue order.
+  const indices = [saved.index, ...Array.from(saved.items.keys()).filter(index => index !== saved.index)];
+  const remote = indices.filter(index => saved.items[index]!.kind !== 'offline');
+  const local = indices.filter(index => saved.items[index]!.kind === 'offline');
+  let failed = false;
+  async function worker(lane: number[]) {
+    while (!failed && stillCurrent() && !controller.getSnapshot().queue.length) {
+      const index = lane.shift();
+      if (index === undefined) return;
+      try {
+        const item = await resolve(saved.items[index]!);
+        items[index] = saved.spoken?.entity.kind === 'books'
+          ? { ...item, artworkRef: { kind: 'books', id: saved.spoken.entity.id } } : item;
+      } catch (error) { failed = true; throw error; }
+    }
   }
+  await Promise.all([worker(local), ...Array.from({ length: Math.min(4, remote.length) }, () => worker(remote))]);
   if (!stillCurrent() || controller.getSnapshot().queue.length) return false;
-  await controller.setQueue(items, saved.index);
-  const owns = () => stillCurrent() && controller.getSnapshot().queue.length === items.length &&
-    controller.getSnapshot().queue.every((item, index) => item.id === items[index]?.id);
-  if (!owns()) return false;
-  await controller.pause();
-  if (!owns()) return false;
-  await controller.setSleepTimer({ mode: 'off' });
-  if (!owns()) return false;
-  await controller.setRate(saved.rate);
-  if (!owns()) return false;
-  await controller.setSkipIntervals(saved.skipBackwardSeconds, saved.skipForwardSeconds);
-  if (!owns()) return false;
-  await controller.setRepeat(saved.repeat);
-  if (!owns()) return false;
-  await controller.setShuffle(saved.shuffle);
-  if (!owns()) return false;
-  const current = items[saved.index];
-  const decoded = controller.getSnapshot().durationSeconds;
-  const limit = current?.durationKind === 'estimate'
-    ? (Number.isFinite(decoded) && decoded > 0 ? decoded : MAX_POSITION_SECONDS) : current?.durationSeconds;
-  await controller.seek(boundedPositionMs(saved.positionSeconds, limit) / 1000);
-  return owns();
+  const current = items[saved.index]!;
+  const estimated = current.durationKind === 'estimate';
+  const position = boundedPositionMs(saved.positionSeconds, estimated ? MAX_POSITION_SECONDS : current.durationSeconds) / 1000;
+  return controller.restoreQueue(items, saved.index, position, { rate: saved.rate, repeat: saved.repeat,
+    shuffle: saved.shuffle, skipBackwardSeconds: saved.skipBackwardSeconds, skipForwardSeconds: saved.skipForwardSeconds }, stillCurrent);
 }

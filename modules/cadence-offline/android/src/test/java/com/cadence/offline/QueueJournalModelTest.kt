@@ -12,6 +12,106 @@ class QueueJournalModelTest {
   private fun source(uri: String, kind: String = "remote", mediaKind: String = "music") = JSONObject().put("items", JSONArray().put(JSONObject()
     .put("id", id).put("uri", uri).put("kind", kind).put("mediaKind", mediaKind).put("headers", JSONObject().put("Authorization", "Bearer private"))
     .put("title", "Private title"))).toString()
+  @Test fun unreadableScopeDiskOrBrokerKeepsExactPausedStateUntilRetry() {
+    val refs = QueueJournalModel.references(source("https://cadence.invalid/api/mobile/v1/tracks/$id/stream"), scope, "com.cadence.mobile.offline")
+    val state = QueueJournalModel.state(refs, 0, 21.625, 1.25, "one", true, 15.0, 30.0)
+    val bytes = JSONObject().put("version", 1).put("scope", scopeJson(scope)).put("state", state).toString().toByteArray()
+    var discarded = false
+    val discard = { discarded = true }
+    val noRebind: (JSONObject) -> Unit = { fail("An ordinary read must never transfer a queue") }
+    assertNull(QueueJournalModel.readScopedState(null, { error("Cannot read before identity is ready") }, { error("No identity") }, discard, noRebind))
+    assertNull(QueueJournalModel.readScopedState(scope, { null }, {}, discard, noRebind))
+    assertThrows(java.io.IOException::class.java) { QueueJournalModel.readScopedState(scope, { throw java.io.IOException() }, {}, discard, noRebind) }
+    assertThrows(OfflineFailure::class.java) { QueueJournalModel.readScopedState(scope, { bytes }, { throw OfflineFailure("storage") }, discard, noRebind) }
+    assertFalse(discarded)
+    val restored = QueueJournalModel.readScopedState(scope, { bytes }, { assertEquals(scope, it) }, discard, noRebind)
+    assertEquals(state.toString(), restored!!.toString())
+    val other = scope.copy(principalId = "other")
+    assertThrows(OfflineFailure::class.java) { QueueJournalModel.readScopedState(other, { bytes }, { throw OfflineFailure("storage") }, discard, noRebind) }
+    assertFalse(discarded)
+    assertNull(QueueJournalModel.readScopedState(other, { bytes }, { assertEquals(other, it) }, discard, noRebind))
+    assertTrue(discarded)
+  }
+  private fun musicState(): JSONObject {
+    val refs = QueueJournalModel.references(source("https://cadence.invalid/api/mobile/v1/tracks/$id/stream?asset=$asset"), scope, "com.cadence.mobile.offline")
+    refs.put(JSONObject(refs.getJSONObject(0).toString()).put("id", asset).put("trackId", asset))
+    return QueueJournalModel.state(refs, 1, 49.25, 1.25, "all", true, 15.0, 30.0)
+  }
+  @Test fun explicitReapprovalSurvivesRestartAndCommitsOnlySanitizedMusicOnce() {
+    val state = musicState()
+    val expected = state.toString()
+    state.getJSONArray("items").getJSONObject(0).put("headers", "private").put("uri", "private")
+    state.put("secret", "private")
+    var disk = QueueJournalModel.envelope(scope, state).toString().toByteArray()
+    val write = { doc: JSONObject -> disk = doc.toString().toByteArray() }
+    assertTrue(QueueJournalModel.prepareReapproval(scope, { disk }, { assertEquals(scope, it) }, write))
+    assertFalse(String(disk).contains("private"))
+    val fresh = scope.copy(sessionId = "new-session")
+    var commits = 0
+    fun readAs(owner: OfflineScope): JSONObject? = QueueJournalModel.readScopedState(owner, { disk }, { assertEquals(owner, it) },
+      { disk = byteArrayOf() }) { doc -> commits++; write(doc) }
+    assertEquals(expected, readAs(scope)!!.toString())
+    assertEquals(0, commits)
+    assertEquals(expected, readAs(fresh)!!.toString())
+    assertEquals(fresh, parseScope(JSONObject(String(disk)).getJSONObject("scope")))
+    assertFalse(JSONObject(String(disk)).has("reapproval"))
+    assertEquals(expected, readAs(fresh)!!.toString())
+    assertEquals(1, commits)
+    assertNull(readAs(fresh.copy(sessionId = "third-session")))
+    assertEquals(0, disk.size)
+  }
+  @Test fun wrongOwnerUnmarkedOrIneligibleQueuesCannotTransfer() {
+    val fresh = scope.copy(sessionId = "fresh")
+    fun fenced(value: JSONObject, owner: OfflineScope) {
+      var discarded = false
+      assertNull(QueueJournalModel.readScopedState(owner, { value.toString().toByteArray() }, { assertEquals(owner, it) },
+        { discarded = true }) { fail("Foreign or unsupported queue was rebound") })
+      assertTrue(discarded)
+    }
+    val marked = QueueJournalModel.envelope(scope, musicState(), reapproval = true)
+    for (foreign in listOf(fresh.copy(origin = "https://foreign.invalid"), fresh.copy(serverId = "foreign"),
+      fresh.copy(principalId = "foreign"), fresh.copy(libraryId = "foreign"))) {
+      fenced(marked, foreign)
+      assertFalse(QueueJournalModel.prepareReapproval(foreign, { marked.toString().toByteArray() }, {}) { fail() })
+    }
+    fenced(QueueJournalModel.envelope(scope, musicState()), fresh)
+    val downloaded = JSONObject().put("id", id).put("kind", "offline").put("mediaKind", "music").put("downloadId", "a".repeat(64))
+    val podcast = JSONObject().put("id", id).put("kind", "episode").put("mediaKind", "podcast").put("episodeId", id)
+    val book = JSONObject().put("id", id).put("kind", "track").put("mediaKind", "audiobook").put("trackId", id)
+    for (incompatible in listOf(downloaded, podcast, book)) {
+      val state = musicState()
+      state.getJSONArray("items").put(incompatible)
+      val value = QueueJournalModel.envelope(scope, state)
+      assertFalse(QueueJournalModel.prepareReapproval(scope, { value.toString().toByteArray() }, {}) { fail() })
+      fenced(value.put("reapproval", true), fresh)
+    }
+  }
+  @Test fun failedChecksAndAtomicWritesLeaveReapprovalRetryable() {
+    val original = QueueJournalModel.envelope(scope, musicState()).toString().toByteArray()
+    var disk = original
+    val failWrite: (JSONObject) -> Unit = { throw java.io.IOException() }
+    assertThrows(java.io.IOException::class.java) { QueueJournalModel.prepareReapproval(scope, { disk }, {}, failWrite) }
+    assertArrayEquals(original, disk)
+    val write = { doc: JSONObject -> disk = doc.toString().toByteArray() }
+    assertTrue(QueueJournalModel.prepareReapproval(scope, { disk }, {}, write))
+    val marked = disk
+    val fresh = scope.copy(sessionId = "fresh")
+    assertThrows(OfflineFailure::class.java) { QueueJournalModel.readScopedState(fresh, { disk },
+      { throw OfflineFailure("superseded") }, { fail() }, write) }
+    assertThrows(java.io.IOException::class.java) { QueueJournalModel.readScopedState(fresh, { disk }, {}, { fail() }, failWrite) }
+    assertArrayEquals(marked, disk)
+    assertNotNull(QueueJournalModel.readScopedState(fresh, { disk }, {}, { fail() }, write))
+  }
+  @Test fun capturesUpdateOnlyTheApprovedQueueInItsOriginalBinding() {
+    val state = musicState()
+    val approval = QueueJournalModel.ApprovedCapture(7, state)
+    val moved = JSONObject(state.toString()).put("index", 0).put("positionSeconds", 154.25)
+    assertTrue(approval.matches(7, moved))
+    assertFalse(approval.matches(8, moved))
+    val changed = musicState()
+    changed.getJSONArray("items").getJSONObject(1).remove("assetId")
+    assertFalse(approval.matches(7, changed))
+  }
   @Test fun persistsOnlyScopedIdentifiersAndPlaybackModes() {
     val refs = QueueJournalModel.references(source("https://cadence.invalid/api/mobile/v1/tracks/$id/stream?asset=$asset"), scope, "com.cadence.mobile.offline")
     val state = QueueJournalModel.state(refs, 0, 125.5, 1.5, "all", true, 15.0, 30.0)

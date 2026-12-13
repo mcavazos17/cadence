@@ -16,12 +16,14 @@ import { boundedPositionMs, MAX_POSITION_SECONDS, resumePositionMs } from './pos
 
 export interface BookmarkContext {
   entity: ProgressEntity; partId: string; positionMs: number;
-  jump: (partId: string, positionMs: number) => Promise<void>;
+  jump: (partId: string, positionMs: number, play?: boolean) => Promise<void>;
 }
 
+type StartSpoken = (selection: SpokenSelection, play?: boolean) => Promise<void>;
 export interface PreparedSpoken { selection: SpokenSelection; journal?: ListeningJournal; point?: ProgressPoint;
-  lastPartId?: string; offlinePartId?: string; retry?: (selection: SpokenSelection) => Promise<void> }
+  lastPartId?: string; offlinePartId?: string; retry?: StartSpoken }
 export interface ListeningPresentation {
+  atPosition?: (snapshot: PlaybackSnapshot) => Pick<ListeningPresentation, 'chapter' | 'bookmarks' | 'savedPlaces'>;
   book?: SpokenSelection;
   message?: string;
   savedPlaces?: SavedPlacesContext;
@@ -42,20 +44,24 @@ const label = (point: ProgressPoint, selection: SpokenSelection) => {
   return `${chapter?.title || part?.title || 'Another part'} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}${point.completed ? ' · Finished' : ''}`;
 };
 
-export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, retry: (selection: SpokenSelection) => Promise<void>) {
+export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, retry: StartSpoken) {
   const [message, setMessage] = useState<string>();
   const [active, setActive] = useState<{ selection: SpokenSelection; journal: ListeningJournal; lastPartId: string;
-    offlinePartId?: string; retry?: (selection: SpokenSelection) => Promise<void> }>();
+    offlinePartId?: string; retry?: StartSpoken }>();
   const [view, setView] = useState<ListeningSnapshot>();
   const [displayBook, setDisplayBook] = useState<{ queue: PlaybackSnapshot['queue']; selection: SpokenSelection }>();
   const activeRef = useRef(active); activeRef.current = active;
-  const current = useRef(snapshot); current.current = snapshot;
   const lifecycle = useRef(0);
   const resume = useRef<() => Promise<void>>(async () => undefined);
   const [recorder] = useState(() => new ListeningPlaybackRecorder(Date.now, () => setMessage('Your listening position could not be saved. Try again before closing Cadence.')));
   useEffect(() => { if (!enabled) { recorder.clear(); setActive(undefined); setView(undefined); } }, [enabled, recorder]);
   useEffect(() => {
-    recorder.observe(snapshot);
+    const record = () => recorder.observe(playback.getSnapshot());
+    const unsubscribe = playback.subscribe(record);
+    record();
+    return unsubscribe;
+  }, [recorder]);
+  useEffect(() => {
     if (active && snapshot.queue[snapshot.index]?.mediaKind === 'music') {
       setActive(undefined); setView(undefined);
     }
@@ -66,13 +72,13 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     const changed = () => {
       const next = journal.getSnapshot(selection.entity!);
       setView(next);
-      if (next?.nativeContext && matchesNativeQueue(next.nativeContext, current.current)) setQueueSpokenContext(next.nativeContext);
+      if (next?.nativeContext && matchesNativeQueue(next.nativeContext, playback.getSnapshot())) setQueueSpokenContext(next.nativeContext);
     };
     changed(); return journal.subscribe(changed);
   }, [active, recorder]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => {
-      if (state !== 'active') void recorder.checkpoint(current.current);
+      if (state !== 'active') void recorder.checkpoint(playback.getSnapshot());
       else void resume.current().catch(() => setMessage('Your listening position could not be recovered. Keep Cadence open and try again.'));
     });
     return () => listener.remove();
@@ -126,7 +132,7 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
     setActive({ selection, journal, lastPartId, offlinePartId: prepared.offlinePartId, retry: prepared.retry }); setView(journal.getSnapshot(selection.entity));
     void journal.flush(selection.entity).catch(() => setMessage('Your position is saved on this device and is waiting to sync.'));
   }
-  async function prepareOffline(plan: OfflineSpokenPlan, retryOffline: (selection: SpokenSelection) => Promise<void>, requested?: SpokenSelection): Promise<PreparedSpoken | undefined> {
+  async function prepareOffline(plan: OfflineSpokenPlan, retryOffline: StartSpoken, requested?: SpokenSelection): Promise<PreparedSpoken | undefined> {
     ++lifecycle.current; await recover(); recorder.clear(); setQueueSpokenContext(null); setMessage(plan.notice);
     const item = plan.item;
     if (item.mediaKind === 'music') throw new OfflineSpokenError('Choose music directly from Downloads.');
@@ -161,15 +167,14 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
   async function clear() {
     ++lifecycle.current;
     const recovered = await recover();
-    if (!recovered) await recorder.checkpoint(current.current);
+    if (!recovered) await recorder.checkpoint(playback.getSnapshot());
     setQueueSpokenContext(null);
     recorder.clear(); setActive(undefined); setView(undefined); setMessage(undefined);
   }
-  async function recover(stillCurrent: () => boolean = () => true): Promise<RecoveredListening | undefined> {
+  async function recover(stillCurrent: () => boolean = () => true, requireReadable = false): Promise<RecoveredListening | undefined> {
     const generation = lifecycle.current;
     const owns = () => generation === lifecycle.current && stillCurrent();
-    const journal = await getListeningJournal();
-    return recoverNativeListening(journal, readQueueJournal, owns);
+    return recoverNativeListening(getListeningJournal, () => readQueueJournal(requireReadable), owns);
   }
   async function reattach(recovered: RecoveredListening | undefined, stillCurrent: () => boolean = () => true) {
     if (!recovered || !stillCurrent()) return;
@@ -210,9 +215,6 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
   }, [snapshot.queue, bookId, currentItem?.id, accurate, offline, lastPartId, enabled]);
   const selection = accurate ?? activeSelection;
   const currentPart = selection && (selection.allParts ?? selection.parts ?? [selection.entry]).find(part => part.id === currentItem?.id);
-  const chapterIndex = currentPart?.chapters?.findLastIndex(chapter => chapter.startSeconds <= snapshot.positionSeconds) ?? -1;
-  const chapter = currentPart?.chapters?.[chapterIndex];
-  const chapterEnd = currentPart?.chapters?.[chapterIndex + 1]?.startSeconds ?? currentPart?.durationSeconds;
   const progressDuration = active?.selection.entity?.kind === 'rss' || currentItem?.durationKind === 'estimate'
     ? snapshot.durationSeconds > 0 ? snapshot.durationSeconds : undefined : currentPart?.durationSeconds ?? currentItem?.durationSeconds;
   const selectionGeneration = lifecycle.current;
@@ -239,36 +241,48 @@ export function useSpokenProgress(snapshot: PlaybackSnapshot, enabled: boolean, 
       await playback.seek(chosen.startSeconds); await recorder.checkpoint(playback.getSnapshot(), 'seek'); await playback.play();
     } else await (active.retry ?? retry)({ ...chosen, resume: false });
   }
-  const livePoint = view && currentPart ? { ...view.local, partId: currentPart.id,
-    positionMs: boundedPositionMs(snapshot.positionSeconds, progressDuration) } : undefined;
+  function atPosition(live: PlaybackSnapshot): Pick<ListeningPresentation, 'chapter' | 'bookmarks' | 'savedPlaces'> {
+    if (live.queue !== snapshot.queue || live.index !== snapshot.index) return {};
+    const chapterIndex = currentPart?.chapters?.findLastIndex(chapter => chapter.startSeconds <= live.positionSeconds) ?? -1;
+    const chapter = currentPart?.chapters?.[chapterIndex];
+    const chapterEnd = currentPart?.chapters?.[chapterIndex + 1]?.startSeconds ?? currentPart?.durationSeconds;
+    const livePoint = view && currentPart ? { ...view.local, partId: currentPart.id,
+      positionMs: boundedPositionMs(live.positionSeconds, progressDuration) } : undefined;
+    return {
+      savedPlaces: active?.selection.entity && livePoint && view ? {
+        entity: active.selection.entity,
+        current: label(livePoint, selection ?? active.selection),
+        alternatives: view.savedPlaces.filter(({ point }) => point.partId !== livePoint.partId || point.completed !== livePoint.completed ||
+          point.epoch !== livePoint.epoch || Math.floor(point.positionMs / 1000) !== Math.floor(livePoint.positionMs / 1000)).map(({ point, source }) => ({
+          id: [point.partId, point.positionMs, point.epoch, point.completed].join('/'), label: label(point, selection ?? active.selection),
+          source: source === 'server' ? 'Server' : 'This device', completed: point.completed, restore: () => restorePlace(point),
+        })),
+      } : undefined,
+      bookmarks: active?.selection.entity && currentPart ? {
+        entity: active.selection.entity, partId: currentPart.id, positionMs: boundedPositionMs(live.positionSeconds, progressDuration),
+        jump: async (partId, positionMs, play = true) => {
+          if (offline && partId !== currentPart.id) throw Error('Download that part to play its bookmark.');
+          const selected = resumeSpokenSelection({ ...(selection ?? active.selection), resume: true }, { revision: 0, epoch: 0, partId, positionMs, completed: false });
+          if (offline && !active.retry) {
+            await playback.seek(selected.startSeconds); await recorder.checkpoint(playback.getSnapshot(), 'seek');
+            if (play) await playback.play();
+          } else await (active.retry ?? retry)({ ...selected, resume: false }, play);
+        },
+      } : undefined,
+      chapter: chapter && chapterEnd !== undefined && chapterEnd > live.positionSeconds ? { title: chapter.title, endSeconds: chapterEnd } : undefined,
+    };
+  }
   const presentation: ListeningPresentation = {
     book: currentPart && currentItem?.mediaKind === 'audiobook' && selection?.entity?.kind === 'books' ? selection : undefined,
-    savedPlaces: active?.selection.entity && livePoint && view ? {
-      entity: active.selection.entity,
-      current: label(livePoint, selection ?? active.selection),
-      alternatives: view.savedPlaces.filter(({ point }) => point.partId !== livePoint.partId || point.completed !== livePoint.completed ||
-        point.epoch !== livePoint.epoch || Math.floor(point.positionMs / 1000) !== Math.floor(livePoint.positionMs / 1000)).map(({ point, source }) => ({
-        id: [point.partId, point.positionMs, point.epoch, point.completed].join('/'), label: label(point, selection ?? active.selection),
-        source: source === 'server' ? 'Server' : 'This device', completed: point.completed, restore: () => restorePlace(point),
-      })),
-    } : undefined,
-    bookmarks: active?.selection.entity && currentPart ? {
-      entity: active.selection.entity, partId: currentPart.id, positionMs: boundedPositionMs(snapshot.positionSeconds, progressDuration),
-      jump: async (partId, positionMs) => {
-        if (offline && partId !== currentPart.id) throw Error('Download that part to play its bookmark.');
-        const selected = resumeSpokenSelection({ ...(selection ?? active.selection), resume: true }, { revision: 0, epoch: 0, partId, positionMs, completed: false });
-        if (offline && !active.retry) {
-          await playback.seek(selected.startSeconds); await recorder.checkpoint(playback.getSnapshot(), 'seek'); await playback.play();
-        } else await (active.retry ?? retry)({ ...selected, resume: false });
-      },
-    } : undefined,
-    chapter: chapter && chapterEnd !== undefined && chapterEnd > snapshot.positionSeconds ? { title: chapter.title, endSeconds: chapterEnd } : undefined,
+    atPosition,
     message: message || (view?.status === 'error' ? 'Your position is saved on this device. Server sync will retry when you listen again.' : undefined),
     markComplete: active?.selection.entity && !view?.local.completed && active.lastPartId === currentItem?.id ? async () => {
+      const live = playback.getSnapshot();
+      if (live.queue !== snapshot.queue || live.index !== snapshot.index) return;
       recorder.clear(); await playback.pause();
       setQueueSpokenContext(null);
       await active.journal.record(active.selection.entity!, { action: 'complete', partId: currentItem!.id,
-        positionMs: boundedPositionMs(snapshot.positionSeconds, progressDuration) });
+        positionMs: boundedPositionMs(live.positionSeconds, progressDuration) });
       await active.journal.flush(active.selection.entity!);
     } : undefined,
   };

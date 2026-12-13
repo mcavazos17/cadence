@@ -23,6 +23,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.withLock
 import java.util.concurrent.locks.ReentrantLock
 
 internal fun scopeJson(scope: OfflineScope): JSONObject = JSONObject().put("origin", scope.origin)
@@ -83,7 +84,8 @@ internal class OfflineStore private constructor(private val context: Context) {
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { throw OfflineFailure("storage") }
     override fun onConfigure(db: SQLiteDatabase) { db.execSQL("PRAGMA synchronous=FULL") }
   }.writableDatabase
-  private val verified = mutableMapOf<String, Pair<Long, Long>>()
+  private val verified = ConcurrentHashMap<String, Pair<Long, Long>>()
+  private val decodedJobs = mutableMapOf<String, DownloadJob>()
   private val workerLocks = ConcurrentHashMap<String, ReentrantLock>()
   private val cleanupLock = ReentrantLock()
   @Volatile private var clearing = false
@@ -113,9 +115,14 @@ internal class OfflineStore private constructor(private val context: Context) {
     } finally { db.endTransaction() }
     jobs().filter { it.state in listOf("queued", "downloading", "waiting") }.forEach { schedule(it, ExistingWorkPolicy.REPLACE) }
   }
-  @Synchronized private fun jobs(account: String? = null): List<DownloadJob> = db.query("downloads", arrayOf("body"),
+  @Synchronized private fun jobs(account: String? = null): List<DownloadJob> = db.query("downloads", arrayOf("id", "body"),
     if (account == null) null else "account=?", account?.let { arrayOf(it) }, null, null, "rowid DESC").use { cursor ->
-    buildList { while (cursor.moveToNext()) add(DownloadJob.parse(JSONObject(cursor.getString(0)))) }
+    buildList {
+      while (cursor.moveToNext()) {
+        val id = cursor.getString(0)
+        add(decodedJobs.getOrPut(id) { DownloadJob.parse(JSONObject(cursor.getString(1))) })
+      }
+    }
   }
   @Synchronized fun get(id: String): DownloadJob? = db.rawQuery("SELECT body FROM downloads WHERE id=?", arrayOf(id)).use {
     if (it.moveToFirst()) DownloadJob.parse(JSONObject(it.getString(0))) else null
@@ -124,6 +131,7 @@ internal class OfflineStore private constructor(private val context: Context) {
     db.insertWithOnConflict("downloads", null, ContentValues().apply {
       put("id", job.id); put("account", job.scope.accountKey); put("body", job.json().toString())
     }, SQLiteDatabase.CONFLICT_REPLACE).also { if (it == -1L) throw OfflineFailure("storage") }
+    decodedJobs[job.id] = job
   }
   @Synchronized fun update(id: String, generation: String, change: (DownloadJob) -> DownloadJob): DownloadJob {
     val job = get(id)?.takeIf { it.generation == generation } ?: throw OfflineFailure("cancelled")
@@ -196,6 +204,7 @@ internal class OfflineStore private constructor(private val context: Context) {
     val job = synchronized(this) {
       val found = get(id) ?: return
       db.delete("downloads", "id=?", arrayOf(found.id)) // Invalidates workers before deleting bytes.
+      decodedJobs.remove(found.id)
       verified.remove(found.id)
       found
     }
@@ -243,23 +252,32 @@ internal class OfflineStore private constructor(private val context: Context) {
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
   }
-  @Synchronized fun verifiedFile(id: String): File {
-    val job = get(id)?.takeIf { it.state == "complete" && it.sha256 != null } ?: throw OfflineFailure("not_downloaded")
-    val scope = currentScope()?.takeIf { it.accountKey == job.scope.accountKey } ?: throw OfflineFailure("approval_required")
-    checkScope(scope)
-    val path = file(id, true)
-    if (!path.isFile || path.length() != job.length) {
-      put(job.copy(state = "error", error = "corrupt")); throw OfflineFailure("corrupt")
-    }
-    val stamp = path.length() to path.lastModified()
-    if (verified[id] != stamp) {
-      if (hashFile(path, scope) != job.sha256) {
-        verified.remove(id); put(job.copy(state = "error", error = "corrupt")); throw OfflineFailure("corrupt")
+  /** Called under the per-download worker lock after hashing and publishing this file. */
+  @Synchronized fun completeVerified(id: String, generation: String, sha: String, path: File) {
+    val job = update(id, generation) { it.copy(state = "complete", sha256 = sha, error = null, failures = 0) }
+    if (path.isFile && path.length() == job.length) verified[id] = job.length to path.lastModified()
+  }
+  fun verifiedFile(id: String): File {
+    if (get(id)?.state != "complete") throw OfflineFailure("not_downloaded")
+    return workerLock(id).withLock {
+      val job = get(id)?.takeIf { it.state == "complete" && it.sha256 != null } ?: throw OfflineFailure("not_downloaded")
+      val scope = currentScope()?.takeIf { it.accountKey == job.scope.accountKey } ?: throw OfflineFailure("approval_required")
+      checkScope(scope)
+      val path = file(id, true)
+      val stamp = path.length() to path.lastModified()
+      if (!path.isFile || stamp.first != job.length || (verified[id] != stamp && hashFile(path, scope) != job.sha256)) {
+        verified.remove(id)
+        update(id, job.generation) { it.copy(state = "error", error = "corrupt") }
+        throw OfflineFailure("corrupt")
       }
-      verified[id] = stamp
+      checkScope(scope)
+      synchronized(this) {
+        val current = get(id)
+        if (current?.generation != job.generation || current.state != "complete") throw OfflineFailure("not_downloaded")
+        verified[id] = stamp
+      }
+      path
     }
-    checkScope(scope)
-    return path
   }
   fun syncDirectory() {
     val descriptor = Os.open(root.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)

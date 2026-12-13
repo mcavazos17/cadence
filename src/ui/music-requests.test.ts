@@ -1,4 +1,6 @@
 import * as layout from './layout';
+import * as searchHelp from '../discovery/search-help';
+import * as librarySearch from '../library/search';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,28 +11,82 @@ import * as review from '../music-requests/catalog-review';
 import * as wire from '../music-requests/types';
 import * as bookSearch from '../audiobook-requests/search';
 import * as spelling from '../discovery/spelling';
+import * as previewSamples from '../music-requests/previews';
 import { glassMaterial } from './glass';
 import { palettes } from './palettes';
 import { SessionError } from '../session/client';
 type Node = { type: any; props: Record<string, any> };
+
+test('Find music cards swipe or tap without opening a result, and only a chosen video starts a preview',()=>{
+  const f=fixture('./FindMusicCards.tsx','FindMusicCards',{'../music-requests/previews':previewSamples,'./YouTubePreview':{YouTubePreview:'YouTubePreview'}});
+  const best={key:'album',kind:'album',title:'Blue Tides',credit:'North Shore Assembly',score:120,alternatives:[{source:'Apple Music',item:{id:17}}]};
+  const upload={source:'YouTube',item:{kind:'video',id:'abc01234567'}};
+  const live={key:'live',kind:'song',title:'Blue Tides (Live)',credit:'Field Sessions',score:101,alternatives:[upload]};
+  const opened:unknown[]=[];
+  const props={rows:[best,live],active:true,loading:false,open:(hit:unknown)=>opened.push(hit),artwork:()=>null};
+  const screen=()=>f.render(props),tab=(label:string)=>find(screen(),p=>p.accessibilityLabel===label).props;
+  const player=()=>walk(screen()).find(n=>n.type==='YouTubePreview');
+  assert.equal(tab('Best Match, card 1 of 2').accessibilityState.selected,true);
+  find(screen(),p=>p.horizontal===true).props.onMomentumScrollEnd({nativeEvent:{contentOffset:{x:371}}});
+  assert.equal(tab('Preview, card 2 of 2').accessibilityState.selected,true);
+  assert.equal(player(),undefined);
+  tab('Preview Blue Tides (Live) on YouTube').onPress();
+  assert.equal(player()?.props.videoId,'abc01234567');
+  const newer={...live,key:'new',title:'Later arrival',score:130,alternatives:[{source:'YouTube',item:{kind:'video',id:'def01234567'}}]};
+  props.rows=[newer,best,live];
+  assert.equal(player()?.props.videoId,'abc01234567');
+  assert.deepEqual(opened,[]);
+  tab('Review Blue Tides (Live) on YouTube').onPress();
+  assert.equal(opened[0],upload);
+  assert.equal(player(),undefined);
+  tab('Preview Blue Tides (Live) on YouTube').onPress();
+  tab('Best Match, card 1 of 2').onPress();
+  assert.equal(player(),undefined);
+  tab('Preview, card 2 of 2').onPress();
+  assert.equal(player(),undefined);
+  tab('Preview Later arrival on YouTube').onPress();
+  props.active=false;
+  assert.equal(player(),undefined);
+  props.active=true;
+  assert.equal(player(),undefined);
+});
+
+test('an unrelated video cannot displace a stronger catalog sample and artists have a clear no-preview state',()=>{
+  const f=fixture('./FindMusicCards.tsx','FindMusicCards',{'../music-requests/previews':previewSamples,'./YouTubePreview':{YouTubePreview:'YouTubePreview'}});
+  const song={key:'song',kind:'song',title:'Blue Tides',credit:'North Shore Assembly',score:125,alternatives:[{source:'Apple Music',item:{id:17}}]};
+  const weak={key:'weak',kind:'song',title:'Different upload',credit:'Elsewhere',score:5,alternatives:[{source:'YouTube',item:{kind:'video',id:'abc01234567'}}]};
+  const props={rows:[song,weak],active:true,loading:false,open:()=>assert.fail(),artwork:()=>null};
+  const screen=()=>f.render(props);
+  find(screen(),p=>p.accessibilityLabel==='Preview, card 2 of 2').props.onPress();
+  const sample=find(screen(),(_p,n)=>n.type==='CandidatePreview');
+  assert.equal(sample.props.candidate.title,'Blue Tides');
+  assert.equal(sample.props.closeOnUnmount,true);
+  find(screen(),p=>p.accessibilityLabel==='Best Match, card 1 of 2').props.onPress();
+  assert.equal(walk(screen()).some(n=>n.type==='CandidatePreview'),false);
+  props.rows=[{...song,kind:'artist'}];
+  find(screen(),p=>p.accessibilityLabel==='Preview, card 2 of 2').props.onPress();
+  find(screen(),p=>p.children==='No preview is available for these results.');
+});
 function walk(node: any): Node[] { return !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.props?.children), ...walk(node.props?.ListHeaderComponent), ...walk(node.props?.ListEmptyComponent), ...walk(node.props?.ListFooterComponent)]; }
 function find(tree: Node, predicate: (props: Record<string, any>, node: Node) => boolean): Node { const found = walk(tree).find(node => predicate(node.props || {}, node)); assert.ok(found); return found; }
 function fixture(file: string, exportsName: string, imports: Record<string, unknown> = {}) {
   const slots: any[] = [], effects: (() => void)[] = [], timers = new Map<number, () => void>(), stateListeners = new Set<(state: string) => void>(); let cursor = 0, timerId = 0;
   const hooks = {
-    memo: (fn: unknown) => fn, useCallback: (fn: unknown) => fn,
+    memo: (fn: unknown) => fn, useCallback(fn: unknown, deps: unknown[]): unknown { return hooks.useMemo(() => fn, deps); },
     useMemo(fn: () => any, deps: any[]) { const i = cursor++, old = slots[i]; if (!old || deps.some((dep, j) => dep !== old.deps[j])) slots[i] = { deps, value: fn() }; return slots[i].value; },
     useState(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial; return [slots[i], (v: any) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }]; },
     useRef(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; },
     useSyncExternalStore(_subscribe: any, get: () => unknown) { return get(); },
     useEffect(fn: () => any, deps: any[] = []) { const i = cursor++, previous = slots[i]; if (!previous || deps.some((item, index) => item !== previous.deps[index])) { effects.push(() => { previous?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); } },
   };
+  Object.assign(hooks, { useLayoutEffect: hooks.useEffect });
   const jsx = (type: unknown, props: unknown, key?: string) => ({ type, props, key });
-  const modules: Record<string, unknown> = { '../discovery/album-editions': {}, './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+  const modules: Record<string, unknown> = { './CadenceIntelligence': { RecordingComparison: 'RecordingComparison' },
+    './SearchHelp': { useSearchPreference: () => true, LunaSwitch: 'LunaSwitch' }, './LoadingSkeleton': {MediaRowsSkeleton:'MediaRowsSkeleton'}, './DockSearchFilters': { DockSearchFilters: 'DockSearchFilters' }, '../discovery/album-editions': {}, './Motion': { MotionPressable:'MotionPressable', MotionScene:'MotionScene' }, '../music-requests/catalog-review': review, './MusicCatalogSearch': { MusicCatalogSearch: 'MusicCatalogSearch' }, './ArtistCatalog': { ArtistCatalog: 'ArtistCatalog' }, react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { StyleSheet: { create: (v: any) => v, hairlineWidth: 1 }, AppState: { currentState: 'active', addEventListener: (_: string, fn: (state: string) => void) => { stateListeners.add(fn); return { remove: () => stateListeners.delete(fn) }; } },
       BackHandler: { addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() {} }, useWindowDimensions: () => ({ width: 411, fontScale: 1 }), ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'Pressable', 'View', 'TextInput', 'Modal'].map(name => [name, name])) },
-    './layout': layout, './ArtistAlbumTile': { ArtistAlbumTile: 'ArtistAlbumTile' },
-    './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView' },
+    './LocalSearchResults': {LocalSearchResults:'LocalSearchResults'}, './layout': layout, './ArtistAlbumTile': { ArtistAlbumTile: 'ArtistAlbumTile' },
+    './GlassSheet': { GlassSheet: 'GlassSheet', SheetScrollView: 'ScrollView', SheetFlatList: 'SheetFlatList' },
     './DeleteTrackAction': { DeleteTrackAction: 'DeleteTrackAction' }, '../session/client': { SessionError },
     'expo/fetch': { fetch: async () => {throw Error('Unexpected public lookup');} },
     '../audiobook-requests/search': bookSearch, '../discovery/spelling': spelling,
@@ -38,16 +94,25 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     './components': Object.fromEntries(['ActionButton', 'Artwork', 'CollectionLink', 'IconButton', 'Label', 'Notice', 'Title'].map(name => [name, name]).concat([['durationLabel', (n: number) => String(n)] as any])),
     './SongLookup': { SongLookup: 'SongLookup' }, './CandidatePreview': { CandidatePreview: 'CandidatePreview' }, './Icons': { Icon: 'Icon' }, './theme': { useCadenceTheme: () => ({ colors: palettes.dark.colors, material: glassMaterial(palettes.dark.colors, 'dark') }) }, './ArtistProfile': { ArtistProfile: 'ArtistProfile', AlbumProfile: 'AlbumProfile', DiscoveryArtwork: 'DiscoveryArtwork', DiscoveryReleaseProfile: 'DiscoveryReleaseProfile' }, './AlbumImportReview': { AlbumImportReview: 'AlbumImportReview' }, './MusicRequestsPanel': { MusicRequestsPanel: 'MusicRequestsPanel' }, ...imports,
   };
+  if (file === './LocalSearchResults.tsx') {
+    const help = { exports: {} };
+    const source = readFileSync(new URL('./SearchHelp.tsx', import.meta.url), 'utf8');
+    const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } });
+    runInNewContext(compiled.outputText, { module:help, exports:help.exports, require:(name:string) => modules[name] });
+    modules['./SearchHelp'] = help.exports;
+  }
   const module = { exports: {} as Record<string, (props: any) => Node> };
   const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  runInNewContext(code, { module, exports: module.exports, require: (name: string) => { assert.ok(name in modules, name); return modules[name]; },
-    AbortController, setTimeout, clearTimeout, setInterval: (fn: () => void, ms: number) => { assert.ok(ms >= 15000); const id = ++timerId; timers.set(id, fn); return id; }, clearInterval: (id: number) => timers.delete(id) });
+  runInNewContext(code, { module, exports: module.exports, require: (name: string) => {
+    if (name.endsWith('/DockScroll')) return { ...(modules['react-native'] as object), useDockClearance: () => 0 }; assert.ok(name in modules, name); return modules[name]; },
+    AbortController, setTimeout, clearTimeout, requestIdleCallback: setImmediate, cancelIdleCallback: clearImmediate,
+    setInterval: (fn: () => void, ms: number) => { assert.ok(ms >= 15000); const id = ++timerId; timers.set(id, fn); return id; }, clearInterval: (id: number) => timers.delete(id) });
   let browserKey: string | undefined;
   return { render(props: any) { cursor = 0; let node = module.exports[exportsName]!(props);
     while (typeof node.type === 'function') {
       if (exportsName === 'LibraryBrowser' && node.type.name === 'BrowserContent') {
         const key = (node as Node & { key?: string }).key;
-        if (key !== browserKey) { slots.splice(0).forEach(slot => slot?.cleanup?.()); browserKey = key; }
+        if (key !== browserKey) { slots.splice(cursor).forEach(slot => slot?.cleanup?.()); browserKey = key; }
       }
       node = node.type(node.props);
     }
@@ -55,6 +120,28 @@ function fixture(file: string, exportsName: string, imports: Record<string, unkn
     unmount() { slots.forEach(slot => slot?.cleanup?.()); }, foreground(value: boolean) { stateListeners.forEach(fn => fn(value ? 'active' : 'background')); }, timers };
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+test('parked Search artwork prepares a cached image before activation and leaves cache misses offline', async () => {
+  const uri = 'file:///cache/synthetic.cover';
+  let requests = 0;
+  const f = fixture('./components.tsx', 'Artwork', {
+    'react-native': { View: 'View', Image: 'Image', PixelRatio: {getPixelSizeForLayoutSize: () => 128},
+      Platform: {select: () => 'monospace'}, StyleSheet: {create: (style: unknown) => style} },
+    '../artwork/cache': {artworkScope: () => 'test-library', knownTrackAlbum: () => undefined,
+      cachedArtwork: (_scope: string, _kind: string, id: string) => id === 'cached' ? uri : undefined,
+      fetchArtwork: async () => { requests++; return uri; }},
+    '../artwork/retry': {}, '../metadata/cover-events': {verifiedCoverRevision: () => 0},
+  });
+  const props = {entityId: 'missing', title: 'Test cover', cacheOnly: true, visibleAlbum: false};
+  f.render(props); await tick();
+  assert.ok(!walk(f.render(props)).some(node => node.type === 'Image'));
+  props.entityId = 'cached';
+  f.render(props); await tick();
+  assert.equal(find(f.render(props), (_p, n) => n.type === 'Image').props.source.uri, uri);
+  assert.equal(requests, 0);
+  assert.equal(find(f.render({...props, cacheOnly: false, visibleAlbum: undefined}), (_p, n) => n.type === 'Image').props.source.uri, uri);
+  assert.equal(requests, 1);
+  f.unmount();
+});
 test('track menus keep ordinary controls during lookup and offer deletion only after eligibility is verified', async () => {
   const f = fixture('./DeleteTrackAction.tsx', 'DeleteTrackAction');
   const deleted: string[] = [];
@@ -222,6 +309,129 @@ test('a full queue explains why an album was refused, opens Requests and only re
   assert.ok(find(row(), p => p.label === 'View request')); f.unmount();
 });
 
+test('inline search help follows the current online tab and never replaces an unfinished draft', () => {
+  const f = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
+  const drafts: string[] = [];
+  const props = { searchMode: true, localSearch: { online: true }, onSearchSelection() {},
+    onLocalDraft: (query: string) => drafts.push(query), intelligence: { search: () => assert.fail('UI must debounce first') },
+    snapshot: { scope: { kind: 'tracks', query: '' }, items: [], total: 0, revision: 1 },
+    title: 'Music', musicRequests: actions() };
+  const edit = (query: string) => find(f.render(props), (_p, n) => n.type === 'TextInput').props.onChangeText(query);
+  const result = (overrides = {}) => find(f.render({...props,...overrides}), (_p, n) =>
+    n.type === 'LocalSearchResults' || n.type === 'MusicRequestsPanel').props;
+  f.render(props);
+  edit('Arttst');
+  assert.equal(result().help.api, props.intelligence);
+  assert.equal(result({intelligence:undefined}).help, undefined);
+  assert.equal(result({active:false}).help, undefined);
+  assert.equal(result({tabVisible:false}).help, undefined);
+  assert.equal(result({localSearch:{online:false}}).help, undefined);
+  result().help.choose('Artist');
+  assert.deepEqual(drafts, ['Arttst', 'Artist']);
+  find(f.render(props), p => p.accessibilityLabel === 'Find music').props.onPress();
+  edit('Artst song');
+  assert.equal(result().help,undefined);
+  find(f.render(props), (_p,n) => n.type === 'TextInput').props.onSubmitEditing();
+  result().help.choose('Artist Song');
+  assert.equal(result().query, 'Artist Song');
+  assert.equal(drafts.length, 2);
+  find(f.render(props), p => p.accessibilityLabel === 'Requests').props.onPress();
+  assert.equal(result().help,undefined);
+  f.unmount();
+});
+
+test('library miss runs assistance after local ranking, shows the real track, and Original only restores the miss', async () => {
+  const f = fixture('./LocalSearchResults.tsx', 'LocalSearchResults', {
+    '../library/search': librarySearch, '../discovery/search-help': searchHelp,
+    './SearchResultRow': { SearchResultRow: 'Row' }, 'expo-secure-store': {},
+  });
+  const track = { kind:'track', id:'track-1', title:'Northern Lights', artist:'North', available:true } as const;
+  const records = [librarySearch.searchRecord(track as Parameters<typeof librarySearch.searchRecord>[0])];
+  const calls:string[] = [];
+  const props = { active:true, online:true, filter:'songs', query:'Northern Lights',
+    help:{ api:{search: async (term:string) => { calls.push(term); return {model:'gpt-6-luna',queries:[track.title]}; }} },
+    feed:{subscribe:()=>()=>{},getSnapshot:()=>({records,loading:false,incomplete:false}),refresh(){}},
+  };
+  const rows = () => find(f.render(props), (_, n) => n.type === 'FlatList').props.data;
+  const wait = (ms:number) => new Promise(resolve => setTimeout(resolve,ms));
+  try {
+    f.render(props); await wait(210);
+    assert.equal(rows()[0], track);
+    props.query = 'Northern Ligths';
+    f.render(props); await wait(210);
+    assert.equal(rows().length, 0);
+    assert.deepEqual(calls, []);
+    await wait(670);
+    assert.equal(rows()[0],track);
+    assert.deepEqual(calls, ['Northern Ligths']);
+    const result = find(f.render(props), p => !!p.result?.advice);
+    assert.equal(result.props.included,'Northern Lights');
+    result.props.result.dismiss();
+    assert.equal(rows().length, 0);
+    props.online=false;
+    props.query='Northrn Lights';
+    f.render(props); await wait(210);
+    assert.equal(rows().length,0);
+    assert.deepEqual(calls,['Northern Ligths']);
+  } finally { f.unmount(); }
+});
+
+test('manual comparison ignores double presses, cancels on close, and only sends the current review revision', async () => {
+  const f = fixture('./CadenceIntelligence.tsx', 'RecordingComparison');
+  const calls: AbortSignal[] = [];
+  const props = { kind: 'review', id: 'item', revision: 3, api: { review: async (id: string, revision: number, signal: AbortSignal) => {
+    assert.equal(id, 'item'); assert.equal(revision, 3); calls.push(signal);
+    return { model: 'local', summary: 'Matched', fields: [], signals: [], cautions: [], duplicates: [] };
+  } } };
+  const button = find(f.render(props), p => p.label === 'Compare recordings');
+  assert.equal(calls.length, 0);
+  button.props.onPress(); button.props.onPress();
+  assert.equal(calls.length, 1);
+  f.unmount();
+  assert.ok(calls[0]!.aborted);
+  await tick();
+});
+
+test('duplicate library loads further local matches only on demand and keeps previous groups', async () => {
+  const f = fixture('./CadenceIntelligence.tsx', 'DuplicateLibrary');
+  const offsets: number[] = [];
+  const props = { api: { duplicates: async (after: number) => {
+    offsets.push(after);
+    return { groups: [{ reason: 'Same title', tracks: [] }], nextAfter: after ? null : 40 };
+  } } };
+  f.render(props); await tick();
+  const screen = f.render(props);
+  assert.equal(screen.props.data.length, 1);
+  assert.deepEqual(offsets, [0]);
+  find(screen, p => p.label === 'Load more matches').props.onPress();
+  await tick();
+  assert.equal(f.render(props).props.data.length, 2);
+  assert.deepEqual(offsets, [0, 40]);
+  f.unmount();
+});
+
+test('a parked Search keeps its draft without running discovery or fetching additional catalog pages', () => {
+  const f = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
+  let more = 0;
+  const props = { searchMode: true, initialSearchSection: 'library', active: true,
+    snapshot: { scope: { kind: 'tracks', query: '' }, items: [], total: 0, revision: 1, nextCursor: 'page2' },
+    title: 'Music', onLoadMore: () => { more++; }, musicRequests: actions() };
+  let screen = f.render(props);
+  find(screen, p => p.accessibilityLabel === 'Search songs by title, artist or album').props.onChangeText('draft');
+  screen = f.render({...props, active: false});
+  find(screen, (_p, n) => n.type === 'FlatList').props.onEndReached();
+  assert.equal(more, 0);
+  screen = f.render(props);
+  assert.equal(find(screen, p => p.accessibilityLabel === 'Search songs by title, artist or album').props.value, 'draft');
+  find(screen, p => p.accessibilityLabel === 'Find music').props.onPress();
+  screen = f.render({...props, active: false});
+  assert.ok(!walk(screen).some(n => n.type === 'MusicRequestsPanel'));
+  assert.ok(find(f.render(props), (_p, n) => n.type === 'MusicRequestsPanel'));
+  f.render({...props, active: false, tabVisible: false});
+  assert.equal(find(f.render(props), p => p.accessibilityLabel === 'My library').props.accessibilityState.selected, true);
+  f.unmount();
+});
+
 test('Search preserves existing music playback and reveals request discovery only through explicit navigation', () => {
   const f = fixture('./LibraryBrowser.tsx', 'LibraryBrowser'); const played: string[] = [], browsed: unknown[] = [];
   const props = { searchMode: true, snapshot: { scope: { kind: 'tracks', query: 'Real' }, items: [{ id: id(8), kind: 'track', title: 'Real track', artist: 'Real artist', available: true }], total: 1, revision: 1, loading: false, loadingMore: false },
@@ -284,9 +494,9 @@ test('artist details pass exact local identity and distinct album corroboration 
   assert.equal(profile.props.library.tab, 'Tracks');
 });
 
-test('artist Albums stays under the artist header, pages its own grid, and opens the selected library album', () => {
+test('artist tabs and grid reflow retain the mounted header and page the selected collection', () => {
   const view = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
-  const albums = [1, 2].map(i => ({ id: id(i), kind: 'album', title: 'Release ' + i, trackCount: 2, available: true }));
+  const albums = [1, 2, 3].map(i => ({ id: id(i), kind: 'album', title: 'Release ' + i, trackCount: 2, available: true }));
   const opened: { kind: string; id: string }[] = [];
   let more = 0, tab: string | undefined;
   const props = { snapshot: { scope: { kind: 'artistTracks', id: id(9) }, items: [{
@@ -296,29 +506,69 @@ test('artist Albums stays under the artist header, pages its own grid, and opens
     onArtistTab: (next: string) => { tab = next; },
     onBrowse: (scope: { kind: string; id: string }) => { opened.push(scope); }, onLoadMore: () => assert.fail('wrong pager') };
   const profile = () => find(view.render(props), (_p,n) => n.type === 'ArtistProfile').props;
+  const currentList = () => find(view.render(props), (_p, n) => n.type === 'FlatList') as Node & {key: string};
+  const initialList = currentList();
   profile().library.selectTab('Albums');
   assert.equal(tab, 'Albums'); assert.equal(opened.length, 0);
   assert.equal(profile().library.tab, 'Albums'); assert.equal(profile().library.counts, '12 tracks · 25 albums');
-  const screen=view.render(props), list=find(screen, (_p,n) => n.type === 'FlatList').props;
-  assert.equal(list.numColumns, 2); assert.equal(list.data, albums); assert.equal(list.refreshing, false);
+  const list = currentList().props;
+  assert.equal(currentList().key, initialList.key);
+  assert.equal(list.numColumns, 1);
+  assert.deepEqual(Array.from(list.data, (row: any) => Array.from(row)), [albums.slice(0, 2), albums.slice(2)]);
+  assert.equal(list.refreshing, false);
   assert.ok(profile().library.onPlay); assert.deepEqual(Array.from(profile().knownAlbums), ['Release 1']);
   list.onEndReached(); assert.equal(more,1);
-  const button=list.renderItem({item:albums[1],index:1}); assert.equal(button.type,'ArtistAlbumTile');
+  list.onViewableItemsChanged({viewableItems: [{item: list.data[0]}]});
+  const tileRow = (i: number) => currentList().props.renderItem({item: list.data[i], index: i});
+  const button = find(tileRow(0), p => p.title === 'Release 2');
+  assert.equal(button.type, 'ArtistAlbumTile');
+  assert.equal(button.props.children.props.visibleAlbum, true);
+  assert.equal(find(tileRow(1), p => p.title === 'Release 3').props.children.props.visibleAlbum, false);
   button.props.onPress(); assert.deepEqual(opened.map(scope => ({ ...scope })), [{kind:'albumTracks',id:albums[1]!.id}]);
+  view.render(props).props.onLayout({nativeEvent: {layout: {width: 720}}});
+  assert.equal(currentList().key, initialList.key);
+  assert.deepEqual(Array.from(currentList().props.data[0]), albums);
   profile().library.selectTab('About');
-  assert.equal(find(view.render(props), (_p,n) => n.type==='FlatList').props.data.length, 0);
+  assert.equal(currentList().key, initialList.key);
+  assert.equal(currentList().props.data.length, 0);
+  assert.equal(currentList().props.ListEmptyComponent, undefined);
+  profile().library.selectTab('Tracks');
+  assert.equal(currentList().key, initialList.key);
+  assert.equal(currentList().props.data[0], props.snapshot.items[0]);
   view.unmount();
 });
+test('returning to a library scope restores its own list offset and changing accounts clears it', () => {
+  const view = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
+  function list(kind: string, scopeKey = 'account-a') {
+    const scope = kind === 'artistTracks' ? {kind, id: id(4)} : {kind};
+    const screen = view.render({snapshot: {scope, items: [], total: 0}, musicRequests: {...actions(), scopeKey}, title: 'Music'});
+    return find(screen, (_props, node) => node.type === 'FlatList').props;
+  }
+  list('albums').onScroll({nativeEvent: {contentOffset: {y: 720}}});
+  assert.equal(list('artistTracks').contentOffset.y, 0);
+  assert.equal(list('albums').contentOffset.y, 720);
+  assert.equal(list('albums', 'account-b').contentOffset.y, 0);
+});
+
 test('only viewable album tiles watch for newly generated covers as the same grid scrolls', () => {
   const view = fixture('./LibraryBrowser.tsx', 'LibraryBrowser');
   const albums = [1, 2].map(i => ({ id: id(i), kind: 'album', title: 'Release ' + i, available: true, trackCount: 1 }));
-  const props = { snapshot: { scope: { kind: 'albums' }, items: albums, total: 2 }, title: 'Your music' };
+  const props = { active: true, tabVisible: true, searchMode: true, snapshot: { scope: { kind: 'albums' }, items: albums, total: 2 }, title: 'Your music' };
   const list = () => find(view.render(props), (_p, node) => node.type === 'FlatList');
   const watches = (index: number) => find(list().props.renderItem({ item: albums[index] }), (_p, node) => node.type === 'Artwork').props.visibleAlbum;
   list().props.onViewableItemsChanged({ viewableItems: [{ item: albums[0] }] });
   assert.equal(watches(0), true); assert.equal(watches(1), false);
   list().props.onViewableItemsChanged({ viewableItems: [{ item: albums[1] }] });
   assert.equal(watches(0), false); assert.equal(watches(1), true);
+  props.active = false;
+  assert.equal(watches(1), false, 'a parked grid releases artwork watchers');
+  props.tabVisible = false;
+  const warmed = find(list().props.renderItem({ item: albums[1] }), (_p, node) => node.type === 'Artwork');
+  assert.equal(warmed.props.cacheOnly, true);
+  assert.equal(warmed.props.visibleAlbum, false);
+  props.tabVisible = true;
+  props.active = true;
+  assert.equal(watches(1), true, 'the visible grid resumes its artwork');
   view.unmount();
 });
 test('large ready requests expose every bounded playback window with its exact start index', async () => {
@@ -508,4 +758,51 @@ test('empty and unavailable album directories keep review decisions behind a com
     assert.equal(walk(screen).some(n => n.props?.label === 'Confirm and use this track list'), false);
     f.unmount();
   }
+});
+
+test('search rows preserve the exact primary action and open source alternatives only from the overflow button', () => {
+  const f=fixture('./SearchResultRow.tsx','SearchResultRow');
+  const calls:string[]=[];
+  const props={title:'North Shore (live)',subtitle:'YouTube · Field Sessions',artwork:null,label:'Preview North Shore (live) on YouTube',
+    onOpen:()=>calls.push('exact-video'),onMore:()=>calls.push('menu')};
+  const tree=f.render(props);
+  find(tree,p=>p.accessibilityLabel==='Actions for North Shore (live)').props.onPress();
+  assert.deepEqual(calls,['menu']);
+  find(tree,p=>p.accessibilityLabel==='Preview North Shore (live) on YouTube').props.onPress();
+  assert.deepEqual(calls,['menu','exact-video']);
+});
+
+test('Discography uses native pull or the artist header’s accessibility action, sharing one in-flight refresh', async () => {
+  const f = fixture('./LibraryBrowser.tsx','LibraryBrowser');
+  let done!: () => void, count = 0;
+  const work = new Promise<void>(resolve => {done=resolve;});
+  const props = {title:'Artist', canGoBack:true, artistBackInHeader:true, onBrowse(){}, onBack(){}, onLoadMore(){}, onPlay(){}, playing:false,
+    snapshot:{scope:{kind:'artistTracks',id:id(1)},revision:1,items:[{kind:'track',title:'Song',available:true,id:id(2)}],total:1},
+    artistShelf:{albums:[{kind:'album',title:'Release',trackCount:1,available:true,id:id(3)}],total:1}, onRefresh:()=>{count++;return work;}};
+  const list = () => find(f.render(props), (_p,node) => node.type === 'FlatList').props!;
+  assert.equal(walk(list().ListFooterComponent).some(row => row.props?.label === 'Refresh library'),false);
+  const pull = list().onRefresh();
+  await list().ListHeaderComponent.props.library.onRefresh();
+  assert.equal(count,1); assert.equal(list().refreshing,true);
+  assert.equal(list().data[0].title,'Song');
+  done(); await pull; assert.equal(list().refreshing,false);
+});
+
+test('Saved playlists keep their loaded rows and storage identity while a pull fails', async () => {
+  const f = fixture('./SavedMusic.tsx','SavedMusic',{
+    '../session/collections':{},'../playback/music-continuation':{},'./SheetConfirmation':{SheetConfirmation:'Confirmation'},
+    'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},
+  });
+  let reject!: (error:Error) => void, requests = 0;
+  const props = {embedded:true,onBack(){},api:{capabilities:['music-collections'],playlists:async() => {
+    if (++requests === 1) return {items:[{id:id(1),name:'My records'}]};
+    return new Promise((_resolve,fail) => {reject=fail;});
+  }}};
+  const list = () => find(f.render(props),(_p,n)=>n.type==='FlatList').props!;
+  assert.equal(list().ListEmptyComponent.type,'MediaRowsSkeleton');
+  await tick(); const first = list().data;
+  assert.equal(first[0].list.name,'My records');
+  list().onRefresh(); assert.equal(list().data,first);
+  reject(Error('Disconnected')); await tick();
+  assert.equal(list().data,first); assert.equal(list().refreshing,false);
 });

@@ -25,6 +25,7 @@ type ControlledPlaylist = AudioPlaylist & {
 /** The singleton service holds this driver; React components never create native players. */
 export function createExpoPlaybackDriver(): NativePlaybackDriver {
   let playlist: AudioPlaylist | undefined;
+  let provisional: AudioPlaylist | undefined;
   let items: readonly MediaQueueItem[] = [];
   let syncMetadata: ReturnType<typeof createLockScreenMetadataSync> | undefined;
   const listeners = new Set<(status: NativePlaybackStatus) => void>();
@@ -65,12 +66,20 @@ export function createExpoPlaybackDriver(): NativePlaybackDriver {
       await setAudioModeAsync({ shouldPlayInBackground: true, playsInSilentMode: true,
         interruptionMode: 'doNotMixPersistent', allowsBackgroundRecording: false });
     },
-    async setQueue(queue, index, startSeconds = 0) {
+    async setQueue(queue, index, startSeconds = 0, restoredControls) {
       const captured = ++revision;
       let preferences: PlaybackPreferences;
       try { preferences = await playbackPreferences.load(); }
       catch { preferences = DEFAULT_PREFERENCES; }
       if (captured !== revision) return;
+      // Populate the new native playlist at the saved settings before the journal
+      // attaches. Restoring a checkpoint never needs to write user preferences.
+      if (restoredControls) {
+        preferences = { ...preferences, skipBackwardSeconds: restoredControls.skipBackwardSeconds,
+          skipForwardSeconds: restoredControls.skipForwardSeconds,
+          ...(queue[index]?.mediaKind === 'music' ? { musicRate: restoredControls.rate, musicRepeat: restoredControls.repeat,
+            musicShuffle: restoredControls.shuffle } : { spokenRate: restoredControls.rate }) };
+      }
       items = queue;
       const created = createAudioPlaylist({ sources: [], loop: 'none', updateInterval: 500 });
       let populated = false;
@@ -110,8 +119,15 @@ export function createExpoPlaybackDriver(): NativePlaybackDriver {
       }
       if (playlist !== created) return;
       populated = true;
-      queueJournalAttach(created, queue);
+      if (restoredControls) provisional = created;
+      else queueJournalAttach(created, queue);
       updateMetadata(index);
+    },
+    confirmRestoredQueue() {
+      if (playlist && provisional === playlist) {
+        provisional = undefined;
+        queueJournalAttach(playlist, items);
+      }
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     play() { playlist?.play(); },
@@ -149,7 +165,7 @@ export function createExpoPlaybackDriver(): NativePlaybackDriver {
       revision++;
       removeStatus?.(); removeStatus = undefined;
       const previous = playlist;
-      playlist = undefined; items = []; syncMetadata = undefined;
+      playlist = undefined; provisional = undefined; items = []; syncMetadata = undefined;
       if (previous) {
         try {
           queueJournalDetach(previous);

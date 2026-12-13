@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { MediaQueueItem, PlaybackController, PlaybackSnapshot } from '../contracts/playback';
+import type { MediaQueueItem, PlaybackController, PlaybackSnapshot, SavedQueueControls } from '../contracts/playback';
 import { journalDescriptor, parseJournal, restoreSavedQueue } from './queue-model';
 
 const id = '00000000-0000-0000-0000-000000000001';
@@ -13,7 +13,14 @@ function controller(durationSeconds = 0) {
   const calls: string[] = [];
   let snapshot: PlaybackSnapshot = { queue: [], index: 0, status: 'idle', positionSeconds: 0, durationSeconds };
   const fake = { getSnapshot: () => snapshot,
-    async setQueue(items: MediaQueueItem[], index: number) { calls.push('queue'); snapshot = { ...snapshot, queue: items, index }; },
+    async restoreQueue(items: MediaQueueItem[], index: number, position: number, controls: SavedQueueControls, current: () => boolean) {
+      await fake.setQueue(items, index, position, false, controls);
+      return current();
+    },
+    async setQueue(items: MediaQueueItem[], index: number, position = 0, _reuse?: boolean, controls?: SavedQueueControls) {
+      calls.push('queue'); snapshot = { ...snapshot, queue: items, index, status: 'paused', positionSeconds: position,
+        ...(controls && { controls: { ...controls, sleep: { mode: 'off' } } }) };
+    },
     async pause() { calls.push('pause'); }, async setSleepTimer() { calls.push('sleep-off'); },
     async setRate() { calls.push('rate'); }, async setSkipIntervals() { calls.push('skips'); },
     async setRepeat() { calls.push('repeat'); }, async setShuffle() { calls.push('shuffle'); },
@@ -29,10 +36,14 @@ test('journal bridge omits secrets and saved-state parser strips extra propertie
   assert.throws(() => parseJournal({ ...saved(), index: 1 }));
   assert.throws(() => parseJournal({ ...saved(), items: [{ ...saved().items[0], trackId: '../track' }] }));
 });
-test('restore resolves sources anew, remains paused and cancels sleep before restoring position', async () => {
+test('the first installed queue is paused at its saved position with durable controls and sleep off', async () => {
   const { fake, calls } = controller();
   assert.equal(await restoreSavedQueue(saved(), fake, async () => item, () => true), true);
-  assert.deepEqual(calls, ['queue', 'pause', 'sleep-off', 'rate', 'skips', 'repeat', 'shuffle', 'seek:120']);
+  assert.deepEqual(calls, ['queue']);
+  assert.equal(fake.getSnapshot().positionSeconds, 120);
+  assert.equal(fake.getSnapshot().status, 'paused');
+  assert.deepEqual(fake.getSnapshot().controls, { rate: 1.5, skipBackwardSeconds: 15, skipForwardSeconds: 30,
+    repeat: 'all', shuffle: true, sleep: { mode: 'off' } });
 });
 test('logout or a user-selected queue during resolution prevents stale restore', async () => {
   const { fake, calls } = controller(); let active = true;
@@ -45,6 +56,27 @@ test('unavailable source leaves the existing journal for retry without starting 
   const { fake, calls } = controller();
   await assert.rejects(restoreSavedQueue(saved(), fake, async () => { throw new Error('offline'); }, () => true));
   assert.deepEqual(calls, []);
+});
+
+test('mixed queue restoration overlaps four remote reads, serializes file checks and retains original order', async () => {
+  const { fake } = controller();
+  const queue = saved();
+  const refs = Array.from({ length: 100 }, (_, i) => {
+    const key = String(i);
+    return i % 7 === 0 ? { id: key, kind: 'offline' as const, mediaKind: 'music' as const, downloadId: key }
+      : { id: key, kind: 'track' as const, mediaKind: 'music' as const, trackId: key };
+  });
+  const active = { track: 0, offline: 0 }, peaks = { ...active };
+  await restoreSavedQueue({ ...queue, items: refs, index: 21 }, fake, async ref => {
+    const kind = ref.kind === 'offline' ? 'offline' : 'track';
+    peaks[kind] = Math.max(peaks[kind], ++active[kind]);
+    await new Promise<void>(done => setImmediate(done));
+    active[kind]--;
+    return { ...item, id: ref.id };
+  }, () => true);
+  assert.deepEqual(peaks, { track: 4, offline: 1 });
+  assert.deepEqual(fake.getSnapshot().queue.map(track => track.id), refs.map(ref => ref.id));
+  assert.equal(fake.getSnapshot().index, 21);
 });
 test('spoken queue checkpoint is ID-bound and strips arbitrary persisted source metadata', () => {
   const state = saved();
@@ -72,10 +104,10 @@ test('journal carries bounded catalog duration without changing legacy queue ref
 });
 
 test('cold restore bounds a legacy EOF overshoot using freshly resolved catalog metadata', async () => {
-  const { fake, calls } = controller();
+  const { fake } = controller();
   assert.equal(await restoreSavedQueue({ ...saved(), positionSeconds: 7245.012 }, fake,
     async () => ({ ...item, durationSeconds: 7245 }), () => true), true);
-  assert.equal(calls.at(-1), 'seek:7245');
+  assert.equal(fake.getSnapshot().positionSeconds, 7245);
 });
 
 test('RSS descriptors omit estimated bounds and legacy RSS references drop publisher duration', () => {
@@ -93,11 +125,9 @@ test('RSS descriptors omit estimated bounds and legacy RSS references drop publi
   assert.throws(() => parseJournal({ ...state, items: [{ ...oldOffline, durationKind: 'untrusted' }] }));
 });
 
-test('RSS cold restore uses decoded duration or global bound, never the shorter publisher estimate', async () => {
-  for (const [decoded, expected] of [[0, 2088.012], [2088, 2088]]) {
-    const { fake, calls } = controller(decoded);
-    assert.equal(await restoreSavedQueue({ ...saved(), positionSeconds: 2088.012 }, fake,
-      async () => ({ ...item, mediaKind: 'podcast', durationSeconds: 2069, durationKind: 'estimate' }), () => true), true);
-    assert.equal(calls.at(-1), `seek:${expected}`);
-  }
+test('RSS cold restore never clamps a native start position to the shorter publisher estimate', async () => {
+  const { fake } = controller();
+  assert.equal(await restoreSavedQueue({ ...saved(), positionSeconds: 2088.012 }, fake,
+    async () => ({ ...item, mediaKind: 'podcast', durationSeconds: 2069, durationKind: 'estimate' }), () => true), true);
+  assert.equal(fake.getSnapshot().positionSeconds, 2088.012);
 });

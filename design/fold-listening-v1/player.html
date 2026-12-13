@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#15151d"><title>Now playing · Cadence</title><link rel="stylesheet" href="sleeve.css"><script defer src="sleeve.js"></script></head>
+<body data-scene="player" data-motion="subtle">
+<div class="atmosphere" aria-hidden="true"></div>
+<main class="player-shell">
+  <header class="topbar"><a class="icon sidelink" href="index.html" target="_top" aria-label="Back to design gallery"><i data-icon="down"></i></a><span>Now playing</span><a class="icon sidelink" href="gatefold.html" aria-label="Open album gatefold"><i data-icon="book"></i></a></header>
+  <div class="player-main">
+    <div class="art-space"><div class="art-tilt" id="tilt"><div class="cover-art"><img draggable="false" src="../../assets/rediscovery-coast.jpg" alt="A breaking ocean wave beneath an overcast sky"><span class="sleeve-artist">North Assembly</span><span class="sleeve-title">Blue Hour</span><span class="sleeve-catalog">NA–024&nbsp; / &nbsp;STEREO</span></div><div class="sheen"></div></div></div>
+    <div class="deck"><div class="song-heading"><div><div class="track-credit"><span class="playing-mark" aria-hidden="true"><b></b><b></b><b></b></span><span id="position-label">Track 02 / 06</span></div><h1 id="song-title">Low Tide</h1><p><span id="credit">North Assembly</span> <span class="middot">·</span> <a href="gatefold.html" id="album-link">Blue Hour</a></p></div><button type="button" class="icon like" id="like" aria-label="Save track" aria-pressed="false"><i data-icon="heart"></i></button></div>
+    <div class="seek"><input id="seek" type="range" min="0" max="255" value="84" aria-label="Playback position"><div class="clock"><span id="elapsed">1:24</span><span id="length">4:15</span></div></div>
+    <div class="transport"><button id="shuffle" type="button" class="icon mode" aria-label="Shuffle" aria-pressed="false"><i data-icon="shuffle"></i></button><button id="back" type="button" class="icon skip" aria-label="Restart track; press twice for previous track"><i data-icon="previous"></i></button><button id="play" type="button" class="icon primary" aria-label="Pause"><i data-icon="pause"></i></button><button id="next" type="button" class="icon skip" aria-label="Next track"><i data-icon="next"></i></button><button id="repeat" type="button" class="icon mode" aria-label="Repeat off" aria-pressed="false"><i data-icon="repeat"></i><span class="repeat-one" hidden>1</span></button></div>
+    <section class="ambience" aria-labelledby="motion-heading"><div class="ambience-heading"><i data-icon="motion"></i><h2 id="motion-heading">Sleeve motion</h2></div><div class="segments" role="group" aria-label="Sleeve motion"><button data-level="still">Still</button><button data-level="subtle" aria-pressed="true">Subtle</button><button data-level="vivid">Vivid</button></div><small id="motion-caption">Touch the artwork to tilt the sleeve.</small><button id="next-album" class="small-link" type="button">Next album <i data-icon="right"></i></button></section>
+    </div>
+  </div>
+  <span class="sr-only" id="announce" aria-live="polite"></span>
+</main>
+</body></html>

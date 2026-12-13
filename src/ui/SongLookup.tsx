@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet } from 'react-native';
+import { ActivityIndicator, StyleSheet } from 'react-native';
+import { FlatList } from './DockScroll';
 import { songReleases } from '../metadata/native';
 import { songReleaseKey, type SongRelease } from '../metadata/provider';
 import { ActionButton, CollectionLink, Label, Notice } from './components';

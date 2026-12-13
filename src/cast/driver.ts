@@ -1,4 +1,4 @@
-import type { MediaQueueItem } from '../contracts/playback';
+import type { MediaQueueItem, RepeatMode, SavedQueueControls } from '../contracts/playback';
 import { PlaybackCommandError, type NativePlaybackDriver, type NativePlaybackStatus } from '../playback/controller';
 import { DEFAULT_CONTROLS } from '../playback/controls';
 import type { DownloadSources } from './download-sources';
@@ -14,6 +14,14 @@ export interface CastBridge {
   addListener(name: 'playback', callback: (event: NativePlaybackStatus & { id: string; failed?: boolean }) => void): unknown;
 }
 interface GrantIssuer { createCastQueue(sources: readonly string[]): Promise<ReceiverQueue>; stopCastQueue(id: string): Promise<void> }
+
+// Cast represents shuffle as a repeat mode. Repeat-one takes precedence when
+// handing off a phone queue that had both shuffle and repeat-one enabled.
+function receiverMode(repeat: RepeatMode, shuffle: boolean) {
+  if (repeat === 'one') return 2;
+  if (shuffle) return 3;
+  return repeat === 'all' ? 1 : 0;
+}
 
 // The phone and speaker share one observable playback controller. Only the selected
 // transport publishes status, and the receiver only sees project-issued asset URLs.
@@ -53,13 +61,16 @@ export function routePlayback(local: NativePlaybackDriver, cast: CastBridge, iss
     const version = generation;
     const apply = () => {
       if (generation !== version) return;
-      if (grant) return remote(command, argument);
+      if (grant) {
+        if (command === 'previous' && remoteToLocal.indexOf(state.index) === 0 && controls.repeat !== 'all') return;
+        return remote(command, argument);
+      }
       onPhone();
     };
     if (transition) void transition.then(apply).catch(reportCommand);
     else { const result = apply(); if (result) void result.catch(reportCommand); }
   }
-  async function transfer(index: number, pos: number) {
+  async function transfer(index: number, pos: number, restoredControls?: SavedQueueControls) {
     const version = generation;
     const selected = tracks;
     if (!selected.length) return;
@@ -96,6 +107,14 @@ export function routePlayback(local: NativePlaybackDriver, cast: CastBridge, iss
       local.pause();
       await cast.load(lease.id, media, receiverIndex, pos, false);
       if (generation !== version || grant !== lease.id) return;
+      const mode = playable[receiverIndex]?.mediaKind === 'music' ? receiverMode(controls.repeat, controls.shuffle) : 0;
+      if (mode) await remote('repeat', mode);
+      if (generation !== version || grant !== lease.id) return;
+      if (restoredControls && restoredControls.rate !== 1) {
+        await remote('rate', restoredControls.rate);
+        if (generation !== version || grant !== lease.id) return;
+      }
+      controls = { ...controls, repeat: mode === 2 ? 'one' : mode ? 'all' : 'off', shuffle: mode === 3 };
       local.stop();
       if (wanted) await remote('play');
     } catch {
@@ -106,7 +125,7 @@ export function routePlayback(local: NativePlaybackDriver, cast: CastBridge, iss
       await cast.end().catch(() => {});
       if (generation !== version) return;
       local.stop();
-      await local.setQueue(selected, index, pos);
+      await local.setQueue(selected, index, pos, restoredControls);
       if (generation === version && wanted) local.play();
       warn('Could not transfer this queue. Cast needs online catalog audio, a compatible Cadence server, and a speaker that can reach it.');
     }
@@ -128,7 +147,8 @@ export function routePlayback(local: NativePlaybackDriver, cast: CastBridge, iss
     const version = ++generation;
     if (connected) {
       wanted = state.playing || (state.buffering && wanted);
-      controls = { ...DEFAULT_CONTROLS, skipBackwardSeconds: state.controls?.skipBackwardSeconds ?? DEFAULT_CONTROLS.skipBackwardSeconds,
+      controls = { ...DEFAULT_CONTROLS, repeat: state.controls?.repeat ?? 'off', shuffle: state.controls?.shuffle ?? false,
+        skipBackwardSeconds: state.controls?.skipBackwardSeconds ?? DEFAULT_CONTROLS.skipBackwardSeconds,
         skipForwardSeconds: state.controls?.skipForwardSeconds ?? DEFAULT_CONTROLS.skipForwardSeconds };
       void trackTransition(transfer(state.index, state.positionSeconds)).catch(reportCommand);
     } else if (grant) {
@@ -155,20 +175,31 @@ export function routePlayback(local: NativePlaybackDriver, cast: CastBridge, iss
       await local.initialize();
       await cast.initialize().catch(() => {});
     },
-    async setQueue(queue, index, pos = 0) {
+    async setQueue(queue, index, pos = 0, restoredControls) {
       tracks = queue;
+      if (restoredControls) {
+        wanted = false;
+        controls = { ...restoredControls, sleep: { mode: 'off' } };
+      }
       state = { ...state, index, positionSeconds: pos, durationSeconds: queue[index]?.durationSeconds ?? 0, playing: false };
-      if (connected) await trackTransition(transfer(index, pos));
-      else await local.setQueue(queue, index, pos);
+      if (connected) await trackTransition(transfer(index, pos, restoredControls));
+      else await local.setQueue(queue, index, pos, restoredControls);
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     play() { wanted = true; run('play', 0, () => local.play()); },
     pause() { wanted = false; run('pause', 0, () => local.pause()); },
     async seek(seconds) { await transition; if (grant) await remote('seek', seconds); else await local.seek(seconds); },
-    skipTo(index) {
+    async skipTo(index) {
+      const version = generation;
+      if (transition) await transition;
+      if (version !== generation) throw new PlaybackCommandError('invalid_control');
+      if (!grant) return local.skipTo(index);
       const receiverIndex = remoteToLocal.indexOf(index);
-      if (grant && receiverIndex < 0) throw new PlaybackCommandError('invalid_control');
-      run('index', receiverIndex, () => local.skipTo(index));
+      if (receiverIndex < 0) throw new PlaybackCommandError('invalid_control');
+      const selected = grant;
+      try { await remote('index', receiverIndex); }
+      catch { throw new PlaybackCommandError('invalid_control'); }
+      if (version !== generation || grant !== selected) throw new PlaybackCommandError('invalid_control');
     },
     next() { run('next', 0, () => local.next()); },
     previous() { run('previous', 0, () => local.previous()); },
@@ -182,13 +213,23 @@ export function routePlayback(local: NativePlaybackDriver, cast: CastBridge, iss
       await remote('rate', rate); controls = { ...controls, rate }; publish({ ...state, controls });
     },
     async setRepeat(repeat) {
+      const version = generation;
+      await transition;
+      if (version !== generation) return;
       if (!grant) return local.setRepeat(repeat);
-      await remote('repeat', repeat === 'one' ? 2 : repeat === 'all' ? 1 : 0);
+      const selected = grant;
+      await remote('repeat', receiverMode(repeat, false));
+      if (selected !== grant || version !== generation) return;
       controls = { ...controls, repeat, shuffle: false }; publish({ ...state, controls });
     },
     async setShuffle(shuffle) {
+      const version = generation;
+      await transition;
+      if (version !== generation) return;
       if (!grant) return local.setShuffle(shuffle);
+      const selected = grant;
       await remote('repeat', shuffle ? 3 : 0);
+      if (selected !== grant || version !== generation) return;
       controls = { ...controls, shuffle, repeat: shuffle ? 'all' : 'off' }; publish({ ...state, controls });
     },
     setSkipIntervals(backward, forward) {

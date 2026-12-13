@@ -130,7 +130,7 @@ test('import continues without catalog, reviews editable tags, retries the same 
   assert.equal(app.imports.length, 0);
   find('Catalog request options').onPress();
   find = app.render();
-  assert.equal(find('Request this song').disabled, true);
+  assert.equal(find('Request catalog recording').disabled, true);
   find('Import audio').onPress();
   find = app.render();
   assert.equal(find('Title').multiline, true);
@@ -140,13 +140,13 @@ test('import continues without catalog, reviews editable tags, retries the same 
   find('Version').onChangeText('Unreleased');
   find('Album (optional)').onChangeText('Edited album');
   find = app.render();
-  find('Save and import').onPress();
-  find('Save and import').onPress();
+  find('Import this YouTube audio').onPress();
+  find('Import this YouTube audio').onPress();
   await settle();
   assert.equal(app.imports.length, 1);
   find = app.render();
   assert.ok(find('connection interrupted'));
-  find('Save and import').onPress();
+  find('Import this YouTube audio').onPress();
   await settle();
   assert.equal(app.imports.length, 2);
   assert.deepEqual(app.imports[0], app.imports[1]);
@@ -212,6 +212,6 @@ test('metadata received after manual edits keeps the entered title and version a
   find('Back to preview').onPress();
   app.render()('Catalog request options').onPress();
   find = app.render();
-  assert.equal(find('Request this song').disabled, true);
+  assert.equal(find('Request catalog recording').disabled, true);
   assert.equal(find('Earlier edition'), undefined);
 });

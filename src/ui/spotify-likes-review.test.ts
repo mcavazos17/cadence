@@ -112,6 +112,7 @@ function renderModule(
     },
     './Motion': components('MotionPressable'),
     './spotify-history-label': historyLabels,
+    './CadenceIntelligence': components('RecordingComparison'),
     './LoadingSkeleton': components('SkeletonBlock SkeletonGroup'),
     './SpotifyReviewMedia': components(
       'SpotifyReviewCover ReviewVideo CandidateImage',
@@ -146,6 +147,7 @@ function renderModule(
     module,
     exports: module.exports,
     require: (id: string) => {
+    if (id.endsWith('/DockScroll')) return { ...(imports['react-native'] as object), useDockClearance: () => 0 };
       assert.ok(id in imports, id);
       return imports[id];
     },
@@ -262,8 +264,9 @@ function backend(rows: RecordingReview[], grant = true) {
 test('opening a missing song, previewing and choosing a replacement never approve it; one explicit approval advances', async () => {
   const rows = [song(1), song(2)];
   const { api, changes } = backend(rows);
+  const intelligence = { review: () => assert.fail('Opening a review should not request a comparison') };
   const gallery = {heading:{type:'Heading',props:{children:'Liked Songs'}},header:{type:'Filters',props:{children:'1,177 liked songs'}},bodyStyle:{padding:20}};
-  const ui = renderModule('SpotifyLikesReview', { api, gallery, onBack() {} });
+  const ui = renderModule('SpotifyLikesReview', { api: { ...api, intelligence }, gallery, onBack() {} });
   ui.render();
   await tick();
   const queue = ui.render();
@@ -274,6 +277,9 @@ test('opening a missing song, previewing and choosing a replacement never approv
   assert.equal(hasText(ui.render(), '1,177 liked songs'), false);
   const candidate = ui.node((_p, n) => n.type === 'ReviewVideo');
   assert.equal(candidate.candidate.videoId, '12345678901');
+  const comparison = () => ui.node((_p, n) => n.type === 'RecordingComparison');
+  assert.equal(comparison().id, rows[0]!.id);
+  assert.equal(comparison().revision, 1);
   ui.node(
     (p) =>
       p.onPress &&
@@ -287,6 +293,7 @@ test('opening a missing song, previewing and choosing a replacement never approv
   choose.props.onUse('01234567890');
   await tick();
   assert.deepEqual(changes, ['replace']);
+  assert.equal(comparison().revision, 2);
   assert.equal(
     ui.node((_p, n) => n.type === 'ReviewVideo').candidate.videoId,
     '01234567890',
@@ -683,7 +690,7 @@ test('rediscovery play, shuffle and track selection use the supplied playback co
     reason: 'Old favorite',
   }));
   let reviewed = 0;
-  const plays: Array<[string[], boolean]> = [];
+  const plays: Array<[string[], number, boolean]> = [];
   const ui = renderModule('RediscoveryMix', {
     api: {
       discoveryRediscovery: async () => ({
@@ -697,9 +704,9 @@ test('rediscovery play, shuffle and track selection use the supplied playback co
       reviewed++;
     },
     onBack() {},
-    play: async (r: typeof rows, active: () => boolean, shuffle: boolean) => {
+    play: async (queue: { items: typeof rows; index: number }, active: () => boolean, shuffle: boolean) => {
       assert.equal(active(), true);
-      plays.push([r.map((i) => i.assetId), shuffle]);
+      plays.push([queue.items.map((i) => i.assetId), queue.index, shuffle]);
     },
   });
   ui.render();
@@ -715,9 +722,9 @@ test('rediscovery play, shuffle and track selection use the supplied playback co
   view.props.renderItem({ item: rows[1], index: 1 }).props.onPress();
   await tick();
   assert.deepEqual(plays, [
-    [['asset-1', 'asset-2', 'asset-3'], false],
-    [['asset-1', 'asset-2', 'asset-3'], true],
-    [['asset-2', 'asset-3'], false],
+    [['asset-1', 'asset-2', 'asset-3'], 0, false],
+    [['asset-1', 'asset-2', 'asset-3'], 0, true],
+    [['asset-1', 'asset-2', 'asset-3'], 1, false],
   ]);
   ui.unmount();
 });

@@ -11,7 +11,9 @@ import android.os.Looper
 import android.view.View
 import androidx.mediarouter.app.MediaRouteButton
 import com.google.android.gms.cast.MediaInfo
+import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaQueueData
 import com.google.android.gms.cast.MediaQueueItem
 import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.MediaStatus
@@ -155,12 +157,15 @@ class CadenceCastModule : Module(), SessionManagerListener<CastSession> {
         val info = MediaInfo.Builder(track.url).setContentType(track.contentType)
           .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED).setMetadata(meta)
           .setCustomData(JSONObject().put("cadenceQueue", id).put("index", i)).build()
-        MediaQueueItem.Builder(info).setAutoplay(i != index || playing).build()
+        MediaQueueItem.Builder(info).setAutoplay(true).build()
       }
       grant = id
       val fits = batches(items).size == 1
       val initial = if (fits) items else listOf(items[index])
-      remote.queueLoad(initial.toTypedArray(), if (fits) index else 0, MediaStatus.REPEAT_MODE_REPEAT_OFF, (seconds * 1000).toLong(), null)
+      // Pause the handoff once. The selected track still autoplays when a queue loop returns to it.
+      val queue = MediaQueueData.Builder().setItems(initial).setStartIndex(if (fits) index else 0)
+        .setStartTime((seconds * 1000).toLong()).setRepeatMode(MediaStatus.REPEAT_MODE_REPEAT_OFF).build()
+      remote.load(MediaLoadRequestData.Builder().setQueueData(queue).setAutoplay(playing).build())
         .setResultCallback { result ->
           if (client !== remote || grant != id || !result.status.isSuccess) {
             promise.reject("CAST_LOAD", "Speaker could not open the queue.", null)

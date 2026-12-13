@@ -44,6 +44,8 @@ export interface PlaybackControls {
   shuffle: boolean;
   sleep: { mode: 'off' | 'after' | 'chapter'; remainingSeconds?: number; targetIndex?: number; chapterEndSeconds?: number };
 }
+/** A new playlist starts paused with sleep disabled; only durable controls are restored. */
+export type SavedQueueControls = Omit<PlaybackControls, 'sleep'>;
 
 export interface PlaybackSnapshot {
   queue: readonly QueueItem[];
@@ -58,13 +60,14 @@ export interface PlaybackSnapshot {
 export interface PlaybackController {
   getSnapshot(): PlaybackSnapshot;
   subscribe(listener: () => void): () => void;
-  setQueue(items: readonly MediaQueueItem[], index?: number, startSeconds?: number, resumePreparedBook?: boolean): Promise<void>;
+  setQueue(items: readonly MediaQueueItem[], index?: number, startSeconds?: number, resumePreparedBook?: boolean, restoredControls?: SavedQueueControls): Promise<void>;
+  restoreQueue(items: readonly MediaQueueItem[], index: number, position: number, controls: SavedQueueControls, stillCurrent: () => boolean): Promise<boolean>;
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
   next(): Promise<void>;
   previous(): Promise<void>;
-  selectQueueItem(index: number, expectedId: string): Promise<void>;
+  selectQueueItem(index: number, expectedId: string, play?: boolean, startSeconds?: number): Promise<void>;
   setRate(rate: number): Promise<void>;
   setSkipIntervals(backwardSeconds: number, forwardSeconds: number): Promise<void>;
   skipBackward(): Promise<void>;

@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, AppState, Image, Platform, StyleSheet, Text, View, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, AppState, Image, PixelRatio, Platform, StyleSheet, Text, View, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Icon, type IconName } from './Icons';
 import { MotionPressable } from './Motion';
 import { useCadenceTheme } from './theme';
-import { artworkScope, cachedAlbumArtwork, fetchArtwork, knownTrackAlbum, subscribeTrackAlbums } from '../artwork/cache';
+import { artworkScope, cachedAlbumArtwork, cachedArtwork, fetchArtwork, knownTrackAlbum, subscribeTrackAlbums } from '../artwork/cache';
 import { watchForArtwork } from '../artwork/retry';
 import { subscribeVerifiedCovers, verifiedCoverRevision } from '../metadata/cover-events';
 
@@ -11,14 +11,18 @@ export const terminalFace = Platform.select({ ios: 'Menlo', android: 'monospace'
 const sleeveColors = ['#234B52', '#424565', '#683D47', '#505536', '#644B35', '#37506B'];
 
 export function Label({ children, tone = 'primary', style, ...props }: TextProps & { tone?: 'primary' | 'secondary' | 'accent' | 'error' }) {
-  const { colors } = useCadenceTheme();
+  const { colors, cyberpunk } = useCadenceTheme();
   const color = tone === 'secondary' ? colors.secondary : tone === 'accent' ? colors.accent : tone === 'error' ? colors.error : colors.text;
-  return <Text allowFontScaling {...props} style={[styles.label, { color }, style]}>{children}</Text>;
+  return <Text allowFontScaling {...props} style={[styles.label, { color }, style,
+    cyberpunk && props.accessibilityRole === 'header' && styles.cyberTitle]}>{children}</Text>;
 }
 
-export function Title({ children, style }: React.PropsWithChildren<{ style?: StyleProp<TextStyle> }>) {
-  const { colors } = useCadenceTheme();
-  return <Text accessibilityRole="header" allowFontScaling style={[styles.title, { color: colors.text }, style]}>{children}</Text>;
+export function Title({ children, style, masthead }: React.PropsWithChildren<{ style?: StyleProp<TextStyle>; masthead?: boolean }>) {
+  const { colors, cyberpunk } = useCadenceTheme();
+  return <Text accessibilityRole="header" allowFontScaling accessibilityLabel={masthead && typeof children==='string' ? children : undefined}
+    style={[styles.title, { color: colors.text }, style, cyberpunk && styles.cyberTitle]}>
+    {cyberpunk && masthead && <Text style={{color:colors.accent,fontWeight:'900',letterSpacing:-1}}>// </Text>}{children}
+  </Text>;
 }
 
 export function ActionButton({ label, accessibilityLabel = label, onPress, disabled = false, busy = false, secondary = false, icon, style }: {
@@ -27,7 +31,7 @@ export function ActionButton({ label, accessibilityLabel = label, onPress, disab
   const { colors, material } = useCadenceTheme();
   const color = secondary ? colors.text : colors.onAccent;
   return <MotionPressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
-    style={[styles.button, secondary ? material.pill : { backgroundColor: colors.accent, borderColor: colors.accent }, { opacity: disabled || busy ? .55 : 1 }, style]}>
+    style={[styles.button, secondary ? material.pill : material.selectedPill, { opacity: disabled || busy ? .55 : 1 }, style]}>
     {busy ? <ActivityIndicator color={color} accessibilityLabel="Working" /> : icon ? <Icon name={icon} color={color} size={20} /> : null}
     <Text allowFontScaling style={[styles.buttonText, { color }]}>{label}</Text>
   </MotionPressable>;
@@ -43,10 +47,10 @@ export function IconButton({ name, label, onPress, disabled = false, active = fa
   </MotionPressable>;
 }
 
-export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', size = 56, title, style, release, visibleAlbum, albumTrackId, albumId, onDisplay, fit = 'cover' }: {
+export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', size = 56, title, style, release, visibleAlbum, cacheOnly, albumTrackId, albumId, onDisplay, fit = 'cover' }: {
   uri?: string; entityId?: string; kind?: 'tracks' | 'albums' | 'artists' | 'books' | 'podcast-feeds' | 'podcast-episodes'; mediaKind?: 'music' | 'audiobook' | 'podcast'; size?: number; title: string; style?: StyleProp<ViewStyle>
   release?: { artist: string; title: string };
-  visibleAlbum?: boolean;
+  visibleAlbum?: boolean; cacheOnly?: boolean;
   albumTrackId?: string; albumId?: string;
   fit?: 'cover' | 'contain'; onDisplay?: (localUri?: string) => void;
 }) {
@@ -55,22 +59,39 @@ export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', s
   const scope = artworkScope();
   const resolvedAlbum = useSyncExternalStore(subscribeTrackAlbums, () => knownTrackAlbum(scope, albumTrackId));
   const fallbackAlbum = mediaKind === 'music' && kind === 'tracks' && albumTrackId === entityId ? resolvedAlbum ?? albumId : undefined;
-  const edge = size > 96 ? 640 : 128;
+  const pixels = PixelRatio.getPixelSizeForLayoutSize(size);
+  const edge = pixels <= 128 ? 128 : pixels <= 320 ? 320 : 640;
   const key = JSON.stringify([scope, kind, entityId, edge, fallbackAlbum]);
   const [firstFailure, setFirstFailure] = useState<{ key: string; uri: string }>();
   const [retry, setRetry] = useState<{ key: string; uri: string }>();
   const [failures, setFailures] = useState<{ key: string; uris: string[] }>();
   const rejected = failures?.key === key ? failures.uris : undefined;
+  const hasWarmCover = !!cacheOnly && cover?.key === key;
   const revision = useSyncExternalStore(subscribeVerifiedCovers, verifiedCoverRevision);
   useEffect(() => {
-    if (uri || !scope || !entityId || visibleAlbum === false) return;
+    if (uri || !scope || !entityId || hasWarmCover) return;
     let mounted = true;
-    const load = async () => {
-      const update = (path?: string) => {
-        if (mounted && scope === artworkScope() && path && !rejected?.includes(path)) {
-          setCover(previous => previous?.key === key && previous.uri === path ? previous : { key, uri: path });
+    const update = (path?: string) => {
+      if (mounted && scope === artworkScope() && path && !rejected?.includes(path)) {
+        setCover(previous => previous?.key === key && previous.uri === path ? previous : { key, uri: path });
+      }
+    };
+    // Prepare already-downloaded covers while the local Search pane is parked.
+    // A miss leaves the sleeve in place until this pane becomes visible.
+    if (cacheOnly) {
+      const loadCached = async () => {
+        const path = cachedArtwork(scope, kind, entityId, edge);
+        if (path) update(path);
+        else if (mediaKind === 'music' && release?.artist && release.title) {
+          const metadata = await import('../metadata/native');
+          if (mounted) update(metadata.verifiedReleaseCover(scope, release.artist, release.title));
         }
       };
+      const idle = requestIdleCallback(() => { void loadCached().catch(() => undefined); });
+      return () => { mounted = false; cancelIdleCallback(idle); };
+    }
+    if (visibleAlbum === false) return;
+    const load = async () => {
       const cachedAlbum = fallbackAlbum && cachedAlbumArtwork(scope, fallbackAlbum, edge);
       update(cachedAlbum);
       const track = await fetchArtwork(scope, kind, entityId, edge);
@@ -87,7 +108,7 @@ export function Artwork({ uri, entityId, kind = 'tracks', mediaKind = 'music', s
     const stop = visibleAlbum ? watchForArtwork(AppState, load) : undefined;
     if (!stop) void load().catch(() => undefined);
     return () => { mounted = false; stop?.(); };
-  }, [scope, kind, entityId, edge, key, uri, mediaKind, release?.artist, release?.title, revision, visibleAlbum, fallbackAlbum, rejected]);
+  }, [scope, kind, entityId, edge, key, uri, mediaKind, release?.artist, release?.title, revision, visibleAlbum, cacheOnly, hasWarmCover, fallbackAlbum, rejected]);
   const localUri = uri && /^(file|content):\/\//i.test(uri) ? uri : cover?.key === key ? cover.uri : undefined;
   const failed = !!localUri && rejected?.includes(localUri);
   useEffect(() => { onDisplay?.(failed ? undefined : localUri); }, [onDisplay, failed, localUri]);
@@ -146,6 +167,8 @@ export function durationLabel(seconds: number | undefined) {
 
 const styles = StyleSheet.create({
   label: { fontSize: 15, lineHeight: 22 },
+  cyberTitle: { fontFamily: Platform.select({android:'sans-serif-condensed',ios:'AvenirNextCondensed-Bold'}),
+    textTransform:'uppercase', letterSpacing:.45, fontWeight:'700', fontStyle:'italic' },
   title: { fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -.85 },
   button: { minHeight: 48, borderRadius: 28, borderWidth: 1, paddingVertical: 11, paddingHorizontal: 18, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center' },
   buttonText: { flexShrink: 1, fontSize: 16, lineHeight: 22, fontWeight: '600', textAlign: 'center' },

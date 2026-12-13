@@ -5,13 +5,13 @@ import {
   Keyboard,
   Linking,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { ScrollView } from './DockScroll';
 import { youtubeVideoId } from '../music-requests/youtube';
 import type {
   RecordingReview,
@@ -298,7 +298,6 @@ export function SpotifyReviewPicker({
             </Pressable>
           );
         })}
-      </ScrollView>
       <View style={[styles.footer, { borderColor: colors.border }]}>
         {!!(error || message) && (
           <Text
@@ -328,6 +327,7 @@ export function SpotifyReviewPicker({
             : 'Music request permission is required to save a choice.'}
         </Label>
       </View>
+      </ScrollView>
     </View>
   );
 }

@@ -17,7 +17,8 @@ function IconPreview({ option }: { option: typeof icons[number] }) {
       </LinearGradient></Defs>
       <Rect width={108} height={108} fill="url(#background)" />
       {option.grooves && [28,32,36].map(r => <Circle key={r} cx={54} cy={54} r={r} stroke={option.grooves} strokeWidth={.8} fill="none" />)}
-      <G transform="translate(30.5 32.6) scale(0.092)"><Path fill={option.ink} d={pulse.path} /></G>
+      {option.layers ? option.layers.map((layer,i) => <Path key={i} d={layer.path} fill={layer.fill ?? option.ink} fillRule="evenodd" />)
+        : <G transform="translate(30.5 32.6) scale(0.092)"><Path fill={option.ink} d={pulse.path} /></G>}
     </Svg>
   </View>;
 }

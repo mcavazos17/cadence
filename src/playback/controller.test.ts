@@ -47,10 +47,13 @@ test('music clock updates reach player controls without invalidating the library
   await controller.setShuffle(true);
   assert.equal(browse().controls?.shuffle, true);
   await controller.setQueue([{ ...item(), mediaKind: 'audiobook' }]);
+  const bookScreens = new Set();
   for (const positionSeconds of [1, 1.5, 2]) {
     driver.emit({ playing: true, positionSeconds });
-    assert.equal(browse().positionSeconds, positionSeconds);
+    bookScreens.add(browse());
+    assert.equal(controller.getSnapshot().positionSeconds, positionSeconds);
   }
+  assert.equal(bookScreens.size, 1);
 });
 
 test('selecting an item plays it within the native queue and rejects a stale row', async () => {
@@ -65,6 +68,11 @@ test('selecting an item plays it within the native queue and rejects a stale row
   await assert.rejects(controller.selectQueueItem(0, 'two'));
   assert.equal(driver.index, 1);
   assert.equal(driver.plays, 1);
+  await controller.selectQueueItem(0, 'one', false, 160);
+  assert.equal(driver.index, 0);
+  assert.deepEqual(driver.seekTargets, [160]);
+  assert.equal(driver.plays, 1);
+  assert.equal(controller.getSnapshot().status, 'paused');
 });
 
 class NativeFake implements NativePlaybackDriver {
@@ -72,6 +80,7 @@ class NativeFake implements NativePlaybackDriver {
   queue: readonly MediaQueueItem[] = [];
   index = 0;
   startSeconds = 0;
+  restoredCheckpoints = 0;
   stops = 0;
   plays = 0;
   seekTargets: number[] = [];
@@ -81,6 +90,7 @@ class NativeFake implements NativePlaybackDriver {
   listener: (status: NativePlaybackStatus) => void = () => {};
   initialize() { return this.initializePromise; }
   setQueue(items: readonly MediaQueueItem[], index: number, startSeconds = 0) { this.queue = items; this.index = index; this.startSeconds = startSeconds; }
+  confirmRestoredQueue() { this.restoredCheckpoints++; }
   subscribe(listener: (status: NativePlaybackStatus) => void) { this.listener = listener; return () => {}; }
   play() { this.plays++; this.emit({ playing: true }); }
   pause() { this.emit({ playing: false }); }
@@ -100,6 +110,67 @@ class NativeFake implements NativePlaybackDriver {
       playing: false, buffering: false, loaded: true, controls: this.controls, ...partial });
   }
 }
+
+test('a delayed native prepare failure preserves the checkpoint and a second restore waits for ready', async () => {
+  const driver = new NativeFake(), player = createPlaybackController(driver, () => NOW);
+  const songs = [item(), item('two'), item()];
+  const restore = () => player.restoreQueue(songs, 2, 21.625, DEFAULT_CONTROLS, () => true);
+  const failed = restore();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(player.getSnapshot().status, 'loading');
+  assert.equal(driver.startSeconds, 21.625);
+  driver.emit({ error: { httpStatus: 403 } });
+  await assert.rejects(failed, { code: 'access_denied' });
+  assert.deepEqual(player.getSnapshot().queue, []);
+  assert.equal(driver.restoredCheckpoints, 0);
+  const retried = restore();
+  await new Promise(resolve => setImmediate(resolve));
+  driver.emit({ index: 2, positionSeconds: 21.625 });
+  assert.equal(await retried, true);
+  assert.equal(driver.restoredCheckpoints, 1);
+  const restored = player.getSnapshot();
+  assert.deepEqual(restored.queue.map(song => song.id), songs.map(song => song.id));
+  assert.equal(restored.status, 'paused'); assert.equal(restored.index, 2); assert.equal(restored.positionSeconds, 21.625);
+  assert.equal(driver.plays, 0);
+});
+
+test('a newer selection with identical IDs wins even between a decoder error and its rejection handler', async () => {
+  const driver = new NativeFake(), player = createPlaybackController(driver, () => NOW);
+  const songs = [item(), item('two')];
+  const pending = player.restoreQueue(songs, 1, 21, DEFAULT_CONTROLS, () => true);
+  await new Promise(resolve => setImmediate(resolve));
+  driver.emit({ error: { httpStatus: 403 } });
+  const next = player.setQueue(songs, 0, 61);
+  assert.equal(await pending, false);
+  await next;
+  assert.equal(driver.restoredCheckpoints, 0);
+  assert.equal(player.getSnapshot().index, 0);
+  assert.equal(driver.startSeconds, 61);
+  assert.equal(driver.queue.length, 2);
+});
+
+test('a stalled provisional restore times out without committing its journal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const driver = new NativeFake(), player = createPlaybackController(driver, () => NOW);
+  const pending = player.restoreQueue([item()], 0, 33, DEFAULT_CONTROLS, () => true);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  await assert.rejects(pending, { code: 'native_error' });
+  assert.deepEqual(player.getSnapshot().queue, []);
+  assert.equal(driver.restoredCheckpoints, 0);
+});
+
+test('ready RSS restore bounds a saved position by the decoded length before its first new checkpoint', async () => {
+  const driver = new NativeFake(), player = createPlaybackController(driver, () => NOW);
+  const episode = { ...item(), mediaKind: 'podcast' as const, durationKind: 'estimate' as const, durationSeconds: 2069 };
+  const pending = player.restoreQueue([episode], 0, 2088.012, DEFAULT_CONTROLS, () => true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(driver.startSeconds, 2088.012);
+  driver.emit({ durationSeconds: 2088, positionSeconds: 2088.012 });
+  assert.equal(await pending, true);
+  assert.deepEqual(driver.seekTargets, [2088]);
+  assert.equal(driver.restoredCheckpoints, 1);
+});
 
 test('observer state excludes credentials and caller mutations cannot change native sources', async () => {
   const driver = new NativeFake(); const controller = createPlaybackController(driver, () => NOW);
@@ -356,6 +427,30 @@ test('native next and previous own shuffle order instead of JS sequential indice
   await controller.setShuffle(true); await controller.next();
   assert.equal(controller.getSnapshot().index, 2);
   await controller.previous(); assert.equal(controller.getSnapshot().index, 0);
+});
+
+test('rapid restart and previous are serialized while paused, including at the queue start', async () => {
+  const driver = new NativeFake();
+  const controller = createPlaybackController(driver, () => NOW);
+  await controller.setQueue([item(), item('two')], 1, 45);
+  let completeSeek!: () => void;
+  const pending = new Promise<void>(resolve => { completeSeek = resolve; });
+  const seek = driver.seek.bind(driver);
+  driver.seek = async seconds => { await pending; await seek(seconds); };
+  const restart = controller.seek(0);
+  const previous = controller.previous();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(driver.index, 1);
+  completeSeek();
+  await Promise.all([restart, previous]);
+  assert.equal(controller.getSnapshot().index, 0);
+  assert.equal(controller.getSnapshot().positionSeconds, 0);
+  await controller.seek(0);
+  await controller.previous();
+  assert.equal(controller.getSnapshot().index, 0);
+  assert.equal(controller.getSnapshot().status, 'paused');
+  assert.equal(driver.plays, 0);
+  assert.deepEqual(driver.seekTargets, [0, 0]);
 });
 
 test('queued timer command cannot revive a timer after logout or queue replacement', async () => {

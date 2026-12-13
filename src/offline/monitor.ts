@@ -23,6 +23,15 @@ export class DownloadMonitor {
     void this.refresh();
   }
 
+  acceptMutation(value: DownloadSnapshot) {
+    if (!this.visible) return;
+    ++this.revision;
+    clearTimeout(this.timer);
+    this.publish(value);
+    const delay = nextRead(value);
+    if (delay !== undefined) this.timer = setTimeout(() => { void this.refresh(); }, delay);
+  }
+
   async refresh(): Promise<void> {
     const revision = ++this.revision;
     clearTimeout(this.timer);

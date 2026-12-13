@@ -1,5 +1,64 @@
 # Cadence mobile: implementation handoff
 
+## Android build 75 · Integrated search
+
+**My library** and **Find music** keep your original query and current filter.
+With **Luna** enabled, a missed or weak search can send the typed phrase to OpenAI
+through Cadence after a pause. Tap **Luna** beside the Search heading to turn this
+off on this device. Search still works without a model or a compatible server.
+
+A close spelling can supply results automatically. Tap **Original only** to remove
+those results or tap a suggestion to search for it instead. Larger changes such as
+added artist credits are offered as suggestions. The app never starts a download
+or playback from a suggestion. Library ranking stays local. Find music can send
+one close spelling to the existing catalog sources, keeping the original pages.
+
+## Android build 74 · Other Cadence Intelligence features
+
+Open a song’s actions or scroll down in Now Playing for **Check metadata & duplicates**. In **Liked Songs → Missing**, open a proposed match and tap **Compare recordings**. Replacing the video discards the comparison. These actions can send music details through the server to OpenAI when configured. Results identify the source and leave tags, files and import decisions unchanged.
+
+Open the **Library** song sort menu and select **Possible duplicates** to compare versions. This uses the server’s local catalog only. Loading additional groups never sends songs to the model.
+
+**Android build 73 · Find music, faster player close and Cyberpunk 2077.** Swipe between **Best Match** and **Preview** or tap their labels. Both cards sit above the same filtered list. Check the artist, title and source on Preview, which may have a different recording from the first result. Tap to listen. Switching cards alone never imports or autoplays music.
+
+Pull down at the top of an artist’s tracks to refresh. Screen reader users can use the Refresh Library action on the artist count. Existing rows stay visible through refreshes. Initial loads use static placeholders across library shelves, discovery, saved music, spoken search and downloads. Now Playing keeps its 480 ms opening and returns to the dock in a 300 ms animation.
+
+In **More → Appearance**, Midnight Sleeve is now **Cyberpunk 2077**. Saved choices still work. Its original skyline, passing aircraft, glowing signs, angled type and yellow selections share a dark blue backdrop. Reduce motion stops the flight and glow. The Android launcher adds Ribbon, Sundown, Platter and Nightline.
+
+**Android build 72 · Library, Find music and Now Playing.** Use **Music**, **Audiobooks**, **Podcasts** or **All** under the same Library heading. The magnifier and **+** follow the selected collection. Choosing a media tab opens its shelf. Back from More restores the last detail. Midnight Sleeve is the default, and your saved appearance setting still takes precedence.
+
+Tap the mini-player to open the floating player. The transition targets 480 ms. The return animation keeps its previous timing. Reduce motion skips both transitions.
+
+**Find music** now compares the words you type with titles and artist credits, allowing partial names, accents and small spelling mistakes. If the first YouTube page has no close match, Cadence can try the artist and title separately and use likely spellings to look again. Original results stay available. A channel name can help order similar results. Preview and import always use the specific upload you selected. An uncommon upload may still need more of its title.
+
+**Android build 71 · Combined search and a floating player.** In **Search → Find music**, enter an artist, song or album. Apple Music, MusicBrainz and YouTube results appear together as each provider responds. Switch between **All**, **Artists**, **Albums** and **Songs** without choosing a provider. Artist results use verified artist records. A YouTube channel name is a credit on the video or playlist. Select **Load more results** for the next available pages. If one source fails, retry it while keeping the other results.
+
+Open a video to check the recording before choosing **Import audio**. For a playlist, load the tracks you want, select them, then check their order, title and album artist before importing. Unavailable entries are reported. An interrupted import retains receipts for completed tracks on that device.
+
+The **Library** tab shows the latest albums by the date a track entered Cadence. During a cache upgrade or when dates are unavailable, the shelf shows **Albums**. Open the song sort menu for **All media** or **Liked Songs**. Tap the magnifier to search your library or **+** to find music to add. The server combines verified fields from MusicBrainz, Apple Music, Deezer and Wikidata, with linked biographies and art. Credits show when another source confirms a field.
+
+Lists scroll behind the floating controls, with room for the final item to move fully above them. Tap the mini-player to open Now Playing above the compact navigation bar. Collapse it with the chevron or Android Back. The [motion study](../design/glass-player-v71/README.md) shows the continuous glass transition. The app uses the active theme and respects reduced motion. With no current track, the upper row can show shortcuts for the current page. On an artist’s **About** tab, expand longer lists for the full credits.
+
+**Android builds 69–70 · Playback, local search and profiles.** Batched track lookup reduces queue preparation requests. **My library** searches cached song, artist and album records after a 180 ms typing pause. Cadence Server can fill in shared profiles and artwork in the background. Open **Credits** to see which sources supplied an entry.
+
+**Android build 68 · Interrupted device renewal.** If Cadence reports that connection renewal was interrupted, tap **Approve this device**. Enter a fresh five-minute mobile enrollment code from your Cadence Server and tap **Approve this device** again. The form shows the remembered server address. Cancel leaves the existing connection data in place. After approval for the same account and library, Cadence can reopen a saved queue of streamed music paused at its previous position.
+
+**Android build 67 · Saved queue recovery.** If the server is unreachable on startup, reconnect to resume restoring the saved queue. If Library is already connected, **Retry saved queue** retries playback recovery directly. A recovered queue opens paused at the saved item and position. Selecting a new queue takes precedence over a pending retry.
+
+**Android build 66 · Library and Search navigation.** Opening Library from the bottom bar keeps the shelf in place between visits. Opening Search from Library returns to **My library** and preserves an unfinished local search. Both tabs animate on the display’s frame clock and respect Reduce motion. While Home is idle, Cadence prepares the first Library rows and reuses downloaded covers for local Search. Find music starts when opened.
+
+**Android build 65 · Album gatefold and timed mixes.** In music Now Playing, tap the book icon labeled **Open album sleeve**. Swipe between Front, Inside and Back, or use the labeled tabs. Inside, tap a printed track to play it. On the Fold cover display, switch between the track list and notes. The inner display can show both pages together.
+
+From Home, choose **I have 23 minutes**. Set a budget from 1 to 120 minutes, rebuild the mix or pin a closing song. The preview shows its runtime and time left. Confirm **Play this mix** to replace the current queue and play the songs in their preview order. Completed, account-scoped music downloads with known durations can be used offline.
+
+**Android build 64 · Vivid Now Playing.** Open a song and drag the artwork sideways. The sleeve tilts with your finger and settles when released. Swipe vertically in the player body to scroll. Pull down from the top bar to dismiss it. The player's ambient light takes its colors from the displayed cover, blends into the next cover, and rests when playback pauses. The existing appearance and accessibility settings apply. The artist detail header also stays in place when switching Tracks, Albums and About.
+
+**Android build 63 · Library and artist profiles.** Open an album from the mixed Library and press Back once to return to the same spot. Library also remembers recently viewed lists. Saved playlists show the first rows before loading the rest and reuse song details after a reorder. Open an artist’s **About** tab for their biography, portrait and available facts, including genres, aliases, places, dates and members. Open **Credits** for attribution and licenses.
+
+Audiobook progress and bookmarks follow the live player independently of Library rendering. Saved queues restore alongside the catalog, and a cached cover can open without scanning the artwork folder. The phone uses count-free library sync, batch track reads and filtered Spotify pages when the server advertises those capabilities. Older servers continue using their existing APIs.
+
+**Android build 61 · Now Playing controls.** Press the previous button once to restart the current song or chapter. Press it again within 600 ms to go back one song or chapter. Screen reader users can also choose the button’s **Previous** action. On music, tap **Shuffle** to toggle it, or tap **Repeat** to cycle through **Queue**, **One** and off. The queue button is beside playback settings. On audiobooks, the outer arrows move between chapters, and the buttons beside Play skip by the configured number of seconds.
+
 **Android build 60.** In **More → Requests**, open a Quarry album that needs a track list. Cadence looks up matching Apple Music releases by artist and album. Preview the edition and tap **Confirm and use this track list** to send its ordered titles to the saved request. Manual entry is available when the directory has no complete match.
 
 On an artist page, **Albums** shows the album covers inline. Opening a library album and going back returns to the artist’s Albums tab. Home adds space beneath the latest song’s artwork. The background light moves gently and stays still with **Reduce motion** enabled. **More → Appearance → App icon** offers Original, Groove, Tide and Orchid on Android. The gear on the connection screen also opens Appearance before pairing.

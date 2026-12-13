@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { MediaQueueItem } from '../contracts/playback';
 import type { NativePlaybackDriver, NativePlaybackStatus } from '../playback/controller';
+import { DEFAULT_CONTROLS } from '../playback/controls';
 import { routePlayback, type CastBridge, type ReceiverTrack } from './driver';
 import { castDownloadSources, type DownloadSources } from './download-sources';
 import { emptyDownloads } from '../offline/model';
@@ -76,6 +77,41 @@ test('casts a completed catalog download from the exact server asset with curren
   assert.equal(result.current(),false);
 });
 
+test('Cast carries the music queue mode across handoff and honors its first-item boundary', async () => {
+  const h = harness();
+  h.issuer.createCastQueue = async urls => ({ id: 'lease', items: urls.map((_, i) => ({
+    url: 'https://fixture.invalid/api/mobile/v1/cast/audio/' + i, contentType: 'audio/flac' })) });
+  const queue = [source, { ...source, id: 'second' }];
+  await h.driver.setQueue(queue, 0);
+  h.status({ index: 0, positionSeconds: 9, durationSeconds: 90, playing: false, loaded: true, buffering: false,
+    controls: { ...DEFAULT_CONTROLS, shuffle: true } });
+  h.handlers.route!({ connected: true });
+  await tick();
+  assert.ok(h.calls.some(call => call[2] === 'repeat' && call[3] === 3));
+  const status = { id: 'lease', index: 0, positionSeconds: 9, durationSeconds: 90, playing: false, loaded: true, buffering: false };
+  let observed: NativePlaybackStatus | undefined;
+  h.driver.subscribe(value => { observed = value; });
+  h.handlers.playback!(status);
+  assert.equal(observed?.controls?.shuffle, true);
+  assert.equal(observed?.controls?.repeat, 'all');
+  await h.driver.setRepeat('one');
+  assert.deepEqual(h.calls.at(-1), ['command', 'lease', 'repeat', 2]);
+  assert.equal(observed?.controls?.shuffle, false);
+  await h.driver.seek(0);
+  h.driver.previous();
+  assert.deepEqual(h.calls.at(-1), ['command', 'lease', 'seek', 0]);
+  await h.driver.setRepeat('all');
+  h.driver.previous();
+  assert.deepEqual(h.calls.at(-1), ['command', 'lease', 'previous', 0]);
+  assert.ok(!h.calls.some(call => call[2] === 'play'));
+  await h.driver.setQueue(queue, 1);
+  assert.deepEqual(h.calls.filter(call => call[2] === 'repeat').at(-1), ['command', 'lease', 'repeat', 1]);
+  await h.driver.setRepeat('off');
+  h.handlers.playback!({ ...status, index: 1 });
+  h.driver.previous();
+  assert.deepEqual(h.calls.at(-1), ['command', 'lease', 'previous', 0]);
+});
+
 test('logout during grant creation revokes a late result without loading it on the receiver', async () => {
   const h = harness();
   const original=h.issuer.createCastQueue;
@@ -91,6 +127,15 @@ test('logout during grant creation revokes a late result without loading it on t
   assert.ok(!h.calls.some(call=>call[0]==='load'));
 });
 
+test('cold restore on an already connected speaker loads paused at the saved place and restores rate and repeat', async () => {
+  const h = harness();
+  h.handlers.route!({ connected: true });
+  await h.driver.setQueue([source], 0, 21.625, { rate: 1.5, skipBackwardSeconds: 10, skipForwardSeconds: 45, repeat: 'one', shuffle: false });
+  const load = h.calls.find(call => call[0] === 'load')!;
+  assert.deepEqual(load.slice(3), [0, 21.625, false]);
+  assert.deepEqual(h.calls.filter(call => call[0] === 'command'), [['command', 'lease', 'repeat', 2], ['command', 'lease', 'rate', 1.5]]);
+});
+
 test('keeps original transport positions when a mixed queue contains a phone-only file', async () => {
   const h=harness();
   const local={...source,source:{kind:'offline' as const,uri:'content://fixture.offline/media/123',headers:{}}};
@@ -103,8 +148,29 @@ test('keeps original transport positions when a mixed queue contains a phone-onl
   assert.equal(h.calls.find(call=>call[0]==='load')?.[3],0);
   h.handlers.playback!({id:'lease',index:0,positionSeconds:6,durationSeconds:8,playing:true,buffering:false,loaded:true});
   assert.equal(statuses.at(-1),1);
-  h.driver.skipTo(1);
+  await h.driver.skipTo(1);
   assert.deepEqual(h.calls.at(-1),['command','lease','index',0]);
+});
+
+test('a chapter seek waits for the receiver to confirm the part selection', async () => {
+  const h = harness();
+  await h.driver.setQueue([source], 0);
+  h.handlers.route!({ connected: true });
+  await tick();
+  let confirm!: () => void;
+  const pending = new Promise<void>(resolve => { confirm = resolve; });
+  const send = h.bridge.command;
+  h.bridge.command = async (id, command, argument) => {
+    await send(id, command, argument);
+    if (command === 'index') await pending;
+  };
+  const jump = Promise.resolve(h.driver.skipTo(0)).then(() => h.driver.seek(45));
+  await tick();
+  assert.deepEqual(h.calls.at(-1), ['command', 'lease', 'index', 0]);
+  confirm(); await jump;
+  assert.deepEqual(h.calls.at(-1), ['command', 'lease', 'seek', 45]);
+  h.bridge.command = async () => { throw Error('Receiver did not select the part'); };
+  await assert.rejects(Promise.resolve(h.driver.skipTo(0)), { code: 'invalid_control' });
 });
 
 test('a replaced queue never issues its grant after the new queue has loaded', async () => {

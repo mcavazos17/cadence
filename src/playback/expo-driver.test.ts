@@ -95,6 +95,23 @@ test('a failure unregistering a playlist still releases its native player exactl
   assert.deepEqual(old.teardown, ['destroy', 'release']);
 });
 
+test('cold restore installs the paused position and saved controls even if preference storage is unavailable', async () => {
+  const queue = [item('one', 'music'), item('two', 'music'), item('one', 'music')];
+  let writes = 0;
+  const h = harness(async () => { throw Error('storage read'); }, async () => { writes++; throw Error('storage write'); },
+    (sources, index, position) => {
+      assert.deepEqual(Array.from(sources, s => s.name), ['one', 'two', 'one']);
+      assert.equal(index, 2); assert.equal(position, 38625);
+    });
+  await h.driver.setQueue(queue, 2, 38.625, { rate: 1.25, repeat: 'one', shuffle: true, skipBackwardSeconds: 10, skipForwardSeconds: 60 });
+  assert.equal(writes, 0);
+  assert.deepEqual(h.created[0]!.preferences[0], [1.25, 1, 10, 60, 'one', true]);
+  assert.deepEqual(h.journals, [], 'Native prepare may still fail; retain the previous journal.');
+  h.driver.confirmRestoredQueue?.();
+  h.driver.confirmRestoredQueue?.();
+  assert.deepEqual(h.journals, ['attach']);
+});
+
 test('a native item change during persistence applies a rate table rather than the old item rate', async () => {
   const saved = deferred<PlaybackPreferences>(); let patch: Partial<PlaybackPreferences> | undefined;
   const h = harness(async () => DEFAULT_PREFERENCES, value => { patch = value; return saved.promise; });
